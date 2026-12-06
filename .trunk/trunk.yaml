@@ -6,12 +6,9 @@ cli:
 # Trunk provides extensibility via plugins. (https://docs.trunk.io/plugins)
 plugins:
   sources:
-    - id: quality-configs
-      ref: v0.13.0
-      uri: https://github.com/AndrewDongminYoo/quality-configs
     - id: trunk
-      ref: v1.11.0
-      uri: https://github.com/trunk-io/plugins
+      ref: v1.11.0-fork.4
+      uri: https://github.com/AndrewDongminYoo/trunk-plugins
 # Many linters and tools depend on runtimes - configure them here. (https://docs.trunk.io/runtimes)
 runtimes:
   enabled:
@@ -50,17 +47,17 @@ lint:
       paths: [.github/**/*.md]
   enabled:
     - actionlint@1.7.12
-    - checkov@3.4.11
+    - checkov@3.4.14
     - eslint@10.16.0
     - git-diff-check
     - ktlint@1.8.0
     - markdownlint@0.50.1
     - osv-scanner@2.7.1
     - pinact@4.1.1!
-    - prettier@3.10.1
-    - shellcheck@0.11.0
+    - prettier@3.10.2
+    - shellcheck@0.12.0
     - taplo@0.10.0
-    - trivy@0.76.2
+    - trivy@0.77.0
     - trufflehog@3.100.1
     - yamllint@1.38.0
 actions:
