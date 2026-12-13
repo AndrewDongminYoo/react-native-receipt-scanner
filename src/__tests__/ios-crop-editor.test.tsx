@@ -12,6 +12,9 @@ describe("iOS gallery crop editor", () => {
     const receiptScanner = iosSource("ReceiptScanner.mm");
 
     expect(receiptScanner).toContain("[[PHPickerConfiguration alloc] init]");
+    expect(receiptScanner).toContain(
+      "config.selection      = PHPickerConfigurationSelectionOrdered;"
+    );
     expect(receiptScanner).not.toContain("requestAuthorization");
     expect(receiptScanner).not.toContain("initWithPhotoLibrary");
   });
