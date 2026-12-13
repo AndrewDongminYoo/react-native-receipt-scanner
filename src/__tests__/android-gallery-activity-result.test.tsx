@@ -67,4 +67,19 @@ describe("Android gallery crop editor", () => {
     expect(koreanStrings).toContain("문서의 네 모서리를 맞춰 주세요");
     expect(englishStrings).toContain("Drag the corners to frame the document");
   });
+
+  it("gates gallery corner text recognition on the ocr option", () => {
+    const moduleSource = androidSource("ReceiptScannerModule.kt");
+    const cropEditorActivity = androidSource("CropEditorActivity.kt");
+
+    expect(moduleSource).toContain(
+      "putExtra(CropEditorActivity.EXTRA_OCR_ENABLED, scanOptions.ocr)"
+    );
+    const detectBody =
+      cropEditorActivity.match(/private fun detectCornersFromText[\s\S]*?\n {2}}/)?.[0] ?? "";
+    expect(detectBody).toMatch(
+      /runCornerOcrIfEnabled\(intent\.getBooleanExtra\(EXTRA_OCR_ENABLED, true\)\)\s*\{[\s\S]*TextRecognition\.getClient/
+    );
+    expect(cropEditorActivity.match(/TextRecognition\.getClient/g)).toHaveLength(1);
+  });
 });

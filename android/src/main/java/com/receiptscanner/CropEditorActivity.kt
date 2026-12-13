@@ -89,6 +89,19 @@ internal class CropEditorActivity : ComponentActivity() {
      * display-resolution bitmap; the final crop re-decodes at the larger cap.
      */
     private const val PREVIEW_MAX_DIM = 2048
+
+    /**
+     * Invokes [recognize] only when [ocrEnabled] is `true`, preventing ML Kit
+     * text recognizer creation and processing when callers pass `ocr: false`.
+     */
+    internal fun runCornerOcrIfEnabled(
+      ocrEnabled: Boolean,
+      recognize: () -> Unit,
+    ): Boolean {
+      if (!ocrEnabled) return false
+      recognize()
+      return true
+    }
   }
 
   private lateinit var imageView: ImageView
@@ -407,22 +420,22 @@ internal class CropEditorActivity : ComponentActivity() {
   // Reuses the Korean recognizer (same artifact OcrProcessor uses) — it covers Latin too,
   // and adding text-recognition (Latin) as a separate dep would inflate APK size.
   private fun detectCornersFromText(bitmap: Bitmap) {
-    if (!intent.getBooleanExtra(EXTRA_OCR_ENABLED, true)) return
-
-    val recognizer = TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
-    recognizer
-      .process(InputImage.fromBitmap(bitmap, 0))
-      .addOnSuccessListener { result ->
-        if (!isDestroyed && !isFinishing) {
-          val corners = quadFromTextBlocks(result, bitmap.width, bitmap.height)
-          if (corners != null) {
-            cropView.setCorners(corners[0], corners[1], corners[2], corners[3])
+    runCornerOcrIfEnabled(intent.getBooleanExtra(EXTRA_OCR_ENABLED, true)) {
+      val recognizer = TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
+      recognizer
+        .process(InputImage.fromBitmap(bitmap, 0))
+        .addOnSuccessListener { result ->
+          if (!isDestroyed && !isFinishing) {
+            val corners = quadFromTextBlocks(result, bitmap.width, bitmap.height)
+            if (corners != null) {
+              cropView.setCorners(corners[0], corners[1], corners[2], corners[3])
+            }
           }
+          recognizer.close()
+        }.addOnFailureListener {
+          recognizer.close()
         }
-        recognizer.close()
-      }.addOnFailureListener {
-        recognizer.close()
-      }
+    }
   }
 
   // Derives an approximate document quadrilateral from ML Kit TextBlock cornerPoints.
