@@ -53,7 +53,18 @@ export function runParity(matcher: PilotMatcher, corpus: { mergeCases: MergeFixt
       equal(rejected, true, fixture.id);
     } else {
       const result = mergeWithPilot(pages, fixture.rejectedPageIndexes, matcher);
-      equal(result, { ...fixture.expected, pageUris: pages.map((page) => page.uri) }, fixture.id);
+      const sharedContractResult = {
+        text: result.text,
+        isComplete: result.isComplete,
+        pageUris: result.pageUris,
+        unmatchedBoundaryIndexes: result.unmatchedBoundaryIndexes,
+        rejectedPageIndexes: result.rejectedPageIndexes,
+      };
+      equal(
+        sharedContractResult,
+        { ...fixture.expected, pageUris: pages.map((page) => page.uri) },
+        fixture.id
+      );
       equal(result, mergeOcrPages(pages, fixture.rejectedPageIndexes), `${fixture.id}/baseline`);
     }
   }

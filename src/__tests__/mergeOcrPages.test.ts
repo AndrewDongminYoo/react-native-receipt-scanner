@@ -235,24 +235,111 @@ describe("mergeOcrPages", () => {
     expect(merged.isComplete).toBe(false);
   });
 
-  it("KNOWN LIMITATION: merges a repeated block at the boundary as if it overlapped", () => {
-    // Not a bug to fix by raising the distinct-line requirement — it is the
-    // irreducible case. A receipt printing the same block twice, split between
-    // the copies, produces exactly the text a real overlap produces, so no rule
-    // over the seam text can separate them. Any depth N is defeated by an
-    // N-line repeated block. See the spec's "Known false positive".
-    //
-    // This test pins the behaviour so it changes deliberately, not silently.
+  it("flags repeated-block text-only removal and preserves all lines in conservative mode", () => {
+    // A receipt printing the same block twice, split between the copies,
+    // produces exactly the text a real overlap produces, so no rule over the
+    // seam text can separate them. Raising N only moves the counter-example.
+    // Instead, the result explicitly marks the match as text-only (never
+    // independently verified), and `overlapPolicy: "preserve-unverified"`
+    // refuses to remove lines without independent non-text evidence.
     const first = "서울우유 1L 흰우유 1 2,000";
     const second = "신라면 5개입 1 4,250";
-
-    const merged = mergeOcrPages([
+    const pages = [
       page(0, ["구매 내역 시작", first, second].join("\n")),
       page(1, [first, second, "합계 12,500원"].join("\n")),
+    ];
+
+    const defaultMerged = mergeOcrPages(pages);
+    expect(defaultMerged.text.split("\n")).toHaveLength(4);
+    expect(defaultMerged.isComplete).toBe(true);
+    expect(defaultMerged.textOnlyMatchedBoundaryIndexes).toEqual([0]);
+    expect(defaultMerged.boundaryDiagnostics).toEqual([
+      { boundaryIndex: 0, evidence: "text-only", matchedLineCount: 2, removedLineCount: 2 },
+    ]);
+    // Per-page OCR text on the source pages is never mutated or lost.
+    expect(pages[0]?.ocrText).toContain(second);
+    expect(pages[1]?.ocrText).toContain(first);
+
+    const conservativeMerged = mergeOcrPages(pages, [], {
+      overlapPolicy: "preserve-unverified",
+    });
+    expect(conservativeMerged.text).toBe(
+      ["구매 내역 시작", first, second, first, second, "합계 12,500원"].join("\n")
+    );
+    expect(conservativeMerged.text.split("\n")).toHaveLength(6);
+    expect(conservativeMerged.isComplete).toBe(false);
+    expect(conservativeMerged.unmatchedBoundaryIndexes).toEqual([0]);
+    expect(conservativeMerged.textOnlyMatchedBoundaryIndexes).toEqual([0]);
+    expect(conservativeMerged.boundaryDiagnostics).toEqual([
+      { boundaryIndex: 0, evidence: "text-only", matchedLineCount: 2, removedLineCount: 0 },
+    ]);
+  });
+
+  it("reports per-boundary evidence across normal overlaps, unmatched seams, normalization, and rejected pages", () => {
+    const pages = [
+      page(0, "가맹점 상단\nAmericano  HOT  4,500원\n카페라떼 ICE 5,000원"),
+      page(1, "americano HOT 4,500원\n카페라떼   ICE 5,000원\n생수 900원"),
+      page(2),
+      page(3, "마지막 페이지 상단\n합계 10,400원"),
+    ];
+
+    const deduped = mergeOcrPages(pages, [2]);
+    expect(deduped.text).toBe(
+      [
+        "가맹점 상단",
+        "Americano  HOT  4,500원",
+        "카페라떼 ICE 5,000원",
+        "생수 900원",
+        "마지막 페이지 상단",
+        "합계 10,400원",
+      ].join("\n")
+    );
+    expect(deduped.isComplete).toBe(false);
+    expect(deduped.rejectedPageIndexes).toEqual([2]);
+    expect(deduped.unmatchedBoundaryIndexes).toEqual([1, 2]);
+    expect(deduped.textOnlyMatchedBoundaryIndexes).toEqual([0]);
+    expect(deduped.boundaryDiagnostics).toEqual([
+      { boundaryIndex: 0, evidence: "text-only", matchedLineCount: 2, removedLineCount: 2 },
+      { boundaryIndex: 1, evidence: "none", matchedLineCount: 0, removedLineCount: 0 },
+      { boundaryIndex: 2, evidence: "none", matchedLineCount: 0, removedLineCount: 0 },
     ]);
 
-    expect(merged.text.split("\n")).toHaveLength(4); // 6 would be the truth
-    expect(merged.isComplete).toBe(true);
+    const conservative = mergeOcrPages(pages, [2], { overlapPolicy: "preserve-unverified" });
+    expect(conservative.text).toBe(
+      [
+        "가맹점 상단",
+        "Americano  HOT  4,500원",
+        "카페라떼 ICE 5,000원",
+        "americano HOT 4,500원",
+        "카페라떼   ICE 5,000원",
+        "생수 900원",
+        "마지막 페이지 상단",
+        "합계 10,400원",
+      ].join("\n")
+    );
+    expect(conservative.isComplete).toBe(false);
+    expect(conservative.rejectedPageIndexes).toEqual([2]);
+    expect(conservative.unmatchedBoundaryIndexes).toEqual([0, 1, 2]);
+    expect(conservative.textOnlyMatchedBoundaryIndexes).toEqual([0]);
+    expect(conservative.boundaryDiagnostics).toEqual([
+      { boundaryIndex: 0, evidence: "text-only", matchedLineCount: 2, removedLineCount: 0 },
+      { boundaryIndex: 1, evidence: "none", matchedLineCount: 0, removedLineCount: 0 },
+      { boundaryIndex: 2, evidence: "none", matchedLineCount: 0, removedLineCount: 0 },
+    ]);
+  });
+
+  it("rejects an unsupported overlapPolicy or non-object options passed to mergeOcrPages", () => {
+    const pages = [page(0, "한 페이지 본문입니다\n두 번째 줄")];
+    for (const bad of [
+      { overlapPolicy: "unknown-policy" },
+      { overlapPolicy: null },
+      "preserve-unverified",
+      null,
+      [],
+      42,
+    ]) {
+      expect(() => mergeOcrPages(pages, [], bad as never)).toThrow(RangeError);
+    }
   });
 
   it("accepts a two-line overlap once it carries two distinct lines", () => {
@@ -474,6 +561,60 @@ describe("scan (mergeOcrPages orchestration)", () => {
 
     expect(result.status).toBe("cancelled");
     expect(result.mergedOcr).toBeUndefined();
+  });
+
+  it("supports conservative overlapPolicy through scan({ mergeOcrPages: { overlapPolicy } })", async () => {
+    mockNative.scan.mockResolvedValueOnce({
+      status: "success",
+      images: [
+        page(0, "구매 내역 시작\n서울우유 1L 흰우유 1 2,000\n신라면 5개입 1 4,250"),
+        page(1, "서울우유 1L 흰우유 1 2,000\n신라면 5개입 1 4,250\n합계 12,500원"),
+      ],
+      rejectedImages: [],
+    });
+
+    const result = await scan({
+      mergeOcrPages: { overlapPolicy: "preserve-unverified" },
+      maxPages: 2,
+    });
+
+    expect(mockNative.scan).toHaveBeenCalledWith(expect.objectContaining({ mergeOcrPages: true }));
+    expect(result.mergedOcr).toEqual({
+      text: [
+        "구매 내역 시작",
+        "서울우유 1L 흰우유 1 2,000",
+        "신라면 5개입 1 4,250",
+        "서울우유 1L 흰우유 1 2,000",
+        "신라면 5개입 1 4,250",
+        "합계 12,500원",
+      ].join("\n"),
+      isComplete: false,
+      pageUris: ["file:///tmp/page-0.jpg", "file:///tmp/page-1.jpg"],
+      unmatchedBoundaryIndexes: [0],
+      rejectedPageIndexes: [],
+      textOnlyMatchedBoundaryIndexes: [0],
+      boundaryDiagnostics: [
+        { boundaryIndex: 0, evidence: "text-only", matchedLineCount: 2, removedLineCount: 0 },
+      ],
+    });
+  });
+
+  it("rejects an invalid mergeOcrPages overlapPolicy (including null) before calling native", async () => {
+    for (const mergeOption of [
+      { overlapPolicy: "invalid" },
+      { overlapPolicy: null },
+      "preserve-unverified",
+      null,
+      [],
+    ]) {
+      await expect(
+        scan({
+          mergeOcrPages: mergeOption as never,
+          maxPages: 2,
+        })
+      ).rejects.toMatchObject({ code: "INVALID_MERGE_OPTION" });
+    }
+    expect(mockNative.scan).not.toHaveBeenCalled();
   });
 
   it("throws on a duplicate page URI rather than reordering silently", async () => {

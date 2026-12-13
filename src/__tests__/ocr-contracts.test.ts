@@ -104,10 +104,32 @@ describe("shared OCR contract v1", () => {
         expect(() => mergeOcrPages(pages, fixture.rejectedPageIndexes)).toThrow(RangeError);
         return;
       }
-      expect(mergeOcrPages(pages, fixture.rejectedPageIndexes)).toEqual({
+      const merged = mergeOcrPages(pages, fixture.rejectedPageIndexes);
+      expect({
+        text: merged.text,
+        isComplete: merged.isComplete,
+        pageUris: merged.pageUris,
+        unmatchedBoundaryIndexes: merged.unmatchedBoundaryIndexes,
+        rejectedPageIndexes: merged.rejectedPageIndexes,
+      }).toEqual({
         ...fixture.expected,
         pageUris: pages.map((image) => image.uri),
       });
+      const boundaryCount = Math.max(0, pages.length - 1);
+      expect(merged.boundaryDiagnostics).toHaveLength(boundaryCount);
+      for (const diag of merged.boundaryDiagnostics ?? []) {
+        expect(diag.evidence).not.toBe("verified");
+        if (merged.unmatchedBoundaryIndexes.includes(diag.boundaryIndex)) {
+          expect(diag.evidence).toBe("none");
+          expect(diag.matchedLineCount).toBe(0);
+          expect(diag.removedLineCount).toBe(0);
+        } else {
+          expect(diag.evidence).toBe("text-only");
+          expect(diag.matchedLineCount).toBeGreaterThanOrEqual(2);
+          expect(diag.removedLineCount).toBe(diag.matchedLineCount);
+          expect(merged.textOnlyMatchedBoundaryIndexes).toContain(diag.boundaryIndex);
+        }
+      }
     });
   }
 

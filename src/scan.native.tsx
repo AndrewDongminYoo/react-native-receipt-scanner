@@ -2,6 +2,8 @@ import { mergeOcrPages } from "./mergeOcrPages";
 import NativeReceiptScanner from "./NativeReceiptScanner";
 import { DEFAULT_OCR_FLOOR, DEFAULT_SCAN_OPTIONS } from "./types";
 import type {
+  MergeOcrOverlapPolicy,
+  MergeOcrPagesOptions,
   MergedOcrResult,
   OcrCapabilities,
   OcrFloor,
@@ -22,8 +24,8 @@ import type {
  *                  {@link DEFAULT_SCAN_OPTIONS}.
  * @returns A {@link ScanReceiptResult}. `rejectedImages` is always an array
  *          (empty when nothing was rejected).
- * @throws When {@link ScanReceiptOptions.mergeOcrPages} is combined with
- *         `ocr: false` or `maxPages < 2` — before any scanner UI opens.
+ * @throws When {@link ScanReceiptOptions.mergeOcrPages} is invalid or combined
+ *         with `ocr: false` or `maxPages < 2` — before any scanner UI opens.
  */
 export async function scan(options?: ScanReceiptOptions): Promise<ScanReceiptResult> {
   // Drop explicitly-undefined keys before merging. `exactOptionalPropertyTypes`
@@ -35,11 +37,13 @@ export async function scan(options?: ScanReceiptOptions): Promise<ScanReceiptRes
   ) as ScanReceiptOptions;
   const merged = { ...DEFAULT_SCAN_OPTIONS, ...provided };
   // Validate before dispatch so an impossible request never costs the user a capture.
-  if (merged.mergeOcrPages) validateMergeOptions(merged);
+  const mergeConfig = resolveMergeOptions(merged.mergeOcrPages);
+  if (mergeConfig) validateMergeOptions(merged);
 
+  const baseForwarded = { ...merged, mergeOcrPages: Boolean(mergeConfig) };
   const forwardedOptions = merged.ocr
-    ? { ...merged, ocrLanguages: normalizeOcrLanguages(merged.ocrLanguages) }
-    : merged;
+    ? { ...baseForwarded, ocrLanguages: normalizeOcrLanguages(merged.ocrLanguages) }
+    : baseForwarded;
   // Type assertion is intentional: the TurboModule Spec uses `Object` for Phase 1.
   // Phase 2 will tighten this once the native shape is stabilized.
   const native = (await NativeReceiptScanner.scan(forwardedOptions)) as ScanReceiptResult;
@@ -56,7 +60,7 @@ export async function scan(options?: ScanReceiptOptions): Promise<ScanReceiptRes
   // Snapshot capture order before the floor gate partitions the array — the
   // app and legacy mergers need the rejected pages' original positions.
   // Preserve legacy duplicate validation only when that option is enabled.
-  const nativePageUris = merged.mergeOcrPages
+  const nativePageUris = mergeConfig
     ? snapshotPageUris(withQuality)
     : withQuality.map((image) => image.uri);
 
@@ -68,10 +72,10 @@ export async function scan(options?: ScanReceiptOptions): Promise<ScanReceiptRes
     : { ...native, images: withQuality, rejectedImages: [] };
 
   const ordered = { ...gated, pageUris: nativePageUris };
-  if (!merged.mergeOcrPages) return ordered;
+  if (!mergeConfig) return ordered;
   // Attached even when the gate downgraded the status to "rejected": that is
   // exactly when the consumer needs the diagnostics to prompt a re-shoot.
-  return { ...ordered, mergedOcr: buildMergedOcr(nativePageUris, gated) };
+  return { ...ordered, mergedOcr: buildMergedOcr(nativePageUris, gated, mergeConfig) };
 }
 
 /** Splits images by the {@link OcrFloor} gate into the accepted / rejected result shape. */
@@ -149,6 +153,31 @@ class InvalidMergeOptionError extends Error {
   }
 }
 
+const VALID_OVERLAP_POLICIES: readonly MergeOcrOverlapPolicy[] = [
+  "dedupe-text-only",
+  "preserve-unverified",
+];
+
+/** Normalizes `mergeOcrPages` and rejects invalid runtime values before dispatch. */
+function resolveMergeOptions(
+  option: boolean | MergeOcrPagesOptions
+): Required<MergeOcrPagesOptions> | null {
+  if (option === false) return null;
+  if (option === true) return { overlapPolicy: "dedupe-text-only" };
+  if (typeof option === "object" && option !== null && !Array.isArray(option)) {
+    const policy = option.overlapPolicy === undefined ? "dedupe-text-only" : option.overlapPolicy;
+    if (!VALID_OVERLAP_POLICIES.includes(policy)) {
+      throw new InvalidMergeOptionError(
+        `mergeOcrPages.overlapPolicy must be "dedupe-text-only" or "preserve-unverified".`
+      );
+    }
+    return { overlapPolicy: policy };
+  }
+  throw new InvalidMergeOptionError(
+    "mergeOcrPages must be a boolean or an options object with overlapPolicy."
+  );
+}
+
 /**
  * Rejects `mergeOcrPages` combinations that cannot produce a merge, before the
  * native module is called so no scanner UI opens on a request that cannot work.
@@ -194,7 +223,8 @@ function snapshotPageUris(images: readonly ReceiptImage[]): string[] {
  */
 function buildMergedOcr(
   nativePageUris: readonly string[],
-  gated: ScanReceiptResult
+  gated: ScanReceiptResult,
+  options: Required<MergeOcrPagesOptions>
 ): MergedOcrResult {
   const annotatedByUri = new Map<string, ReceiptImage>();
   for (const image of [...gated.images, ...gated.rejectedImages]) {
@@ -213,7 +243,7 @@ function buildMergedOcr(
     orderedPages.push(page);
   }
 
-  return mergeOcrPages(orderedPages, rejectedPageIndexes);
+  return mergeOcrPages(orderedPages, rejectedPageIndexes, options);
 }
 
 /**

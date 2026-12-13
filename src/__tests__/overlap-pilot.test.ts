@@ -81,6 +81,10 @@ describe("internal overlap pilot host", () => {
       pageUris: ["file:///a", "file:///b"],
       unmatchedBoundaryIndexes: [],
       rejectedPageIndexes: [],
+      textOnlyMatchedBoundaryIndexes: [0],
+      boundaryDiagnostics: [
+        { boundaryIndex: 0, evidence: "text-only", matchedLineCount: 2, removedLineCount: 2 },
+      ],
     });
   });
 
