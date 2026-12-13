@@ -49,7 +49,7 @@ yarn example ios            # Run on iOS simulator
 ## Tooling / Platform Versions
 
 - **Yarn 4.11.0** — pinned via the `packageManager` field in `package.json` (corepack-managed). Do not run `npm install`; it will desync the lockfile.
-- **Node ≥ 22.11.0** — enforced by `example/package.json#engines`.
+- **Node `^22.22.2 || ^24.15.0 || >= 26.0.0`** — enforced by `example/package.json#engines`.
   Use `.nvmrc` for the development and CI version.
 - **ESLint flat config** — `eslint.config.mjs` (ESM).
 - **Android** — Kotlin 2.0.21, `minSdk 24`, `targetSdk 36`, `compileSdk 36`. Key deps: `play-services-mlkit-document-scanner` (16.0.0), `text-recognition-korean` (16.0.1), `androidx.exifinterface` (1.4.2).
