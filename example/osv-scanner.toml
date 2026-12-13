@@ -1,0 +1,10 @@
+# OSV-Scanner config for example/Gemfile.lock — https://google.github.io/osv-scanner/configuration/
+#
+# osv-scanner reads the config next to the scanned lockfile, so the root
+# osv-scanner.toml does not apply to this directory. Each [[IgnoredVulns]]
+# block suppresses a single advisory; remove it once the dependency moves past
+# the vulnerable range.
+
+[[IgnoredVulns]]
+id = "GHSA-8474-xrp6-wh69"
+reason = "activesupport@7.2.4 in example/Gemfile.lock via cocoapods-core@1.17.0 has no compatible patch as of 2026-12-13: the advisory covers every version below 8.0.5.2 (and 8.1.0.beta1 to 8.1.4.0), and cocoapods-core 1.17.0, the newest release, requires activesupport >= 5.0, < 8. High severity, possible DoS in safe_constantize. activesupport is reached only through CocoaPods, the example app's iOS build tool, which runs on developer and CI machines with repo-authored Podfile input; the published package ships no Ruby code. Approved on 2026-12-13. Re-evaluate when cocoapods-core accepts activesupport 8."
