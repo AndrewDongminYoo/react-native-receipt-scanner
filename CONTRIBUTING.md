@@ -175,7 +175,7 @@ Run this exact pipeline and confirm it is clean before requesting review. `trunk
 yarn typecheck && yarn lint && yarn test && trunk fmt && trunk check
 ```
 
-If `trunk check` reports a finding you believe is a false positive, suppress it in the appropriate `.trunk/configs/<linter>.toml` with a written justification (OSV advisories go in the root `osv-scanner.toml`, which is also the canonical pattern) — do not silence findings inline.
+If `trunk check` reports a finding you believe is a false positive, suppress it in the appropriate `.trunk/configs/<linter>.toml` with a written justification (OSV advisories go in the `osv-scanner.toml` next to the affected lockfile: the root one for `yarn.lock`, which is also the canonical pattern, or `example/osv-scanner.toml` for `example/Gemfile.lock`) — do not silence findings inline.
 
 ### Publishing to npm
 
