@@ -47,12 +47,14 @@ export async function scan(options?: ScanReceiptOptions): Promise<ScanReceiptRes
   // Type assertion is intentional: the TurboModule Spec uses `Object` for Phase 1.
   // Phase 2 will tighten this once the native shape is stabilized.
   const native = (await NativeReceiptScanner.scan(forwardedOptions)) as ScanReceiptResult;
+  const discardedPageCount = normalizeDiscardedPageCount(native.discardedPageCount);
 
   if (native.status !== "success") {
     return {
       ...native,
       rejectedImages: native.rejectedImages ?? [],
       pageUris: native.images.map((image) => image.uri),
+      discardedPageCount,
     };
   }
 
@@ -71,11 +73,14 @@ export async function scan(options?: ScanReceiptOptions): Promise<ScanReceiptRes
     ? partitionByFloor(withQuality, floor)
     : { ...native, images: withQuality, rejectedImages: [] };
 
-  const ordered = { ...gated, pageUris: nativePageUris };
+  const ordered = { ...gated, pageUris: nativePageUris, discardedPageCount };
   if (!mergeConfig) return ordered;
   // Attached even when the gate downgraded the status to "rejected": that is
   // exactly when the consumer needs the diagnostics to prompt a re-shoot.
-  return { ...ordered, mergedOcr: buildMergedOcr(nativePageUris, gated, mergeConfig) };
+  return {
+    ...ordered,
+    mergedOcr: buildMergedOcr(nativePageUris, gated, mergeConfig, discardedPageCount),
+  };
 }
 
 /** Splits images by the {@link OcrFloor} gate into the accepted / rejected result shape. */
@@ -216,6 +221,13 @@ function snapshotPageUris(images: readonly ReceiptImage[]): string[] {
   return uris;
 }
 
+/** Validates the native discarded-page count, defaulting absent values to `0`. */
+function normalizeDiscardedPageCount(value: unknown): number {
+  if (value === undefined) return 0;
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0) return value;
+  throw new RangeError(`Invalid native discardedPageCount: ${String(value)}`);
+}
+
 /**
  * Rebuilds the pages in native capture order from the post-gate result, then
  * merges their OCR text. Floor-rejected pages stay in the page list — they
@@ -224,7 +236,8 @@ function snapshotPageUris(images: readonly ReceiptImage[]): string[] {
 function buildMergedOcr(
   nativePageUris: readonly string[],
   gated: ScanReceiptResult,
-  options: Required<MergeOcrPagesOptions>
+  options: Required<MergeOcrPagesOptions>,
+  discardedPageCount: number
 ): MergedOcrResult {
   const annotatedByUri = new Map<string, ReceiptImage>();
   for (const image of [...gated.images, ...gated.rejectedImages]) {
@@ -243,7 +256,7 @@ function buildMergedOcr(
     orderedPages.push(page);
   }
 
-  return mergeOcrPages(orderedPages, rejectedPageIndexes, options);
+  return mergeOcrPages(orderedPages, rejectedPageIndexes, { ...options, discardedPageCount });
 }
 
 /**

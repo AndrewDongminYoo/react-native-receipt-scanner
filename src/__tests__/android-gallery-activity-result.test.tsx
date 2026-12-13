@@ -82,4 +82,10 @@ describe("Android gallery crop editor", () => {
     );
     expect(cropEditorActivity.match(/TextRecognition\.getClient/g)).toHaveLength(1);
   });
+
+  it("reports discardedPageCount: 0 on Android results", () => {
+    const resultBuilder = androidSource("ResultBuilder.kt");
+
+    expect(resultBuilder.match(/putInt\("discardedPageCount", 0\)/g)).toHaveLength(2);
+  });
 });

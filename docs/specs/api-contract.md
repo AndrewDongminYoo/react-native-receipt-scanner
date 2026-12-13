@@ -160,10 +160,11 @@ type MergeBoundaryDiagnostic = {
 
 type MergedOcrResult = {
   text: string; // merged text, deduplicated or preserved according to overlapPolicy
-  isComplete: boolean; // only covers the pages that came back — see below
+  isComplete: boolean; // false when any seam is unmatched, any page rejected, or discardedPageCount > 0
   pageUris: string[]; // native capture order; the index space below
   unmatchedBoundaryIndexes: number[]; // i = the seam between pageUris[i] and pageUris[i + 1]
   rejectedPageIndexes: number[]; // no usable text, or rejected by the floor
+  discardedPageCount?: number; // native dropped-page count carried from ScanReceiptResult
   textOnlyMatchedBoundaryIndexes?: number[]; // seams inferred from OCR text alone (no independent proof)
   boundaryDiagnostics?: MergeBoundaryDiagnostic[]; // per-seam evidence and removal counts
 };
@@ -176,7 +177,7 @@ Rules:
 - Pages are merged in native capture order and never reordered. Only adjacent pages are compared, and repeated lines away from a seam (totals, headers) are always preserved.
 - Every matched seam from OCR text alone is tagged `evidence: "text-only"` (never `"verified"`) in `boundaryDiagnostics` and listed in `textOnlyMatchedBoundaryIndexes`. The default `"dedupe-text-only"` policy removes matched lines for backward compatibility; `{ overlapPolicy: "preserve-unverified" }` keeps both pages' lines in full (`removedLineCount: 0`, seam added to `unmatchedBoundaryIndexes`, `isComplete: false`) so repeated blocks at a page boundary are never silently deleted. See the spec's "Known false positive".
 - Per-page `ocrLines` geometry is **not** merged. Boxes from different pages live in different pixel spaces, so `mergedOcr.text` has no corresponding geometry.
-- `isComplete` cannot see a page the native layer dropped before returning, so it means "everything returned joined up", not "the whole receipt is here".
+- `isComplete` accounts for native-dropped pages via `discardedPageCount`. On iOS, failed camera pages, camera pages captured beyond `maxPages`, and failed or dismissed gallery items increment `discardedPageCount`, forcing `isComplete: false`. Android rejects the entire scan on per-page failure and always reports `discardedPageCount: 0`.
 
 The algorithm and its thresholds are normative in [`long-receipt-ocr-merge.md`](./long-receipt-ocr-merge.md).
 
@@ -229,14 +230,15 @@ type ScanReceiptResult = {
   images: ReceiptImage[];
   rejectedImages: ReceiptImage[];
   pageUris?: string[]; // updated runtimes: original returned-page order, including rejects
-  mergedOcr?: MergedOcrResult; // legacy mergeOcrPages: true
+  discardedPageCount?: number; // updated runtimes: pages dropped natively before reaching JS
+  mergedOcr?: MergedOcrResult; // legacy mergeOcrPages enabled
 };
 ```
 
 `pageUris` snapshots every native-returned page before OCR-floor partitioning, independently of OCR or the legacy merge option.
-Updated runtimes always populate it, with `[]` on cancellation and web; the optional type preserves compatibility with older result objects.
-It does not detect a page dropped before the native result reached JS.
-The [app-owned reference](../../example/src/receiptMerge.ts) validates one-to-one coverage rather than guessing missing order.
+`discardedPageCount` reports how many captured or selected pages the native layer dropped before returning to JS (`0` on Android, cancellation, and web fallback; positive on iOS when a camera page fails processing or is captured beyond `maxPages`, or a gallery item fails/is dismissed in a multi-page batch).
+Updated runtimes always populate both fields; their optional types preserve compatibility with older result objects.
+The [app-owned reference](../../example/src/receiptMerge.ts) validates one-to-one coverage and propagates `discardedPageCount` into `isComplete`.
 
 `images` and `rejectedImages` are **always arrays** — empty when there are no items. Consumers can read `.length` on both without a null-check.
 

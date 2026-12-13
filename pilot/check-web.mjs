@@ -83,6 +83,7 @@ async function main() {
       images: [],
       rejectedImages: [],
       pageUris: [],
+      discardedPageCount: 0,
     });
     assert.equal((await module.exports.getOcrCapabilities()).platform, "web");
     console.log(JSON.stringify({ conditions, inputs: result.inputs, nativeFree: true }));
