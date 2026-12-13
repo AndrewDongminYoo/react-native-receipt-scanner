@@ -182,10 +182,9 @@ Both acquisition paths were verified to be strictly serial and order-preserving 
 | Android camera  | `ReceiptScannerModule` iterates the GMS scanner's page list in list order.                        |
 | Android gallery | `CropEditorActivity` drains `pendingUris` with `removeFirstOrNull()`.                             |
 
-For the gallery path, that order is the **picker's** order, not necessarily the user's intended sequence.
-`PHPickerConfiguration` is created without `selection = .ordered`, so iOS returns library order; Android's `PickMultipleVisualMedia` documents no ordering guarantee.
-For sequentially captured screenshots — the electronic-receipt case — library order is chronological and therefore correct.
-When it is not, the seams simply fail to match: the boundary is reported in `unmatchedBoundaryIndexes`, `isComplete` is `false`, and every line of text is still present in `text`.
+For the gallery path, `PHPickerConfiguration` sets `selection = PHPickerConfigurationSelectionOrdered` (iOS 15+; this package targets iOS 16+), so iOS returns picked photos in the user's tap/selection order.
+Android's `PickMultipleVisualMedia` still documents no ordering guarantee, so Android gallery order remains the picker's order.
+When a batch arrives out of sequence, the seams simply fail to match: the boundary is reported in `unmatchedBoundaryIndexes`, `isComplete` is `false`, and every line of text is still present in `text`.
 The failure mode is a reported gap, never lost or silently reordered content.
 
 The orchestration snapshots the native page order **before** the OCR-floor gate partitions `images` and `rejectedImages`, then restores that order by URI.
@@ -356,7 +355,7 @@ The example app should still exercise the flag once manually before release.
 ## Follow-Ups
 
 1. _(Implemented)_ Both iOS delegates and Android `ResultBuilder` now report `discardedPageCount`, which `scan()`, `mergeOcrPages`, and `mergeScanResultInApp` propagate into `isComplete`.
-2. Set `PHPickerConfiguration.selection = PHPickerConfigurationSelectionOrdered` (iOS 15+, and this package targets iOS 16) so the gallery path returns user selection order instead of library order. One native line; deferred to keep this change JS-only.
+2. _(Implemented)_ `PHPickerConfiguration.selection = PHPickerConfigurationSelectionOrdered` is now set in `ios/ReceiptScanner.mm` so the iOS gallery path returns user selection order.
 3. Keep the Flutter snapshot and matching specification aligned through the [shared contract backlog](https://github.com/AndrewDongminYoo/react-native-receipt-scanner/issues/60).
    The former approximate-match and dropped-page work is tracked by the closed Flutter issues [#3](https://github.com/AndrewDongminYoo/flutter_receipt_scanner/issues/3) and [#4](https://github.com/AndrewDongminYoo/flutter_receipt_scanner/issues/4); those historical findings are not new work here.
 4. Evaluate the bounded C ABI overlap-matcher pilot separately; ADR-008's JS-only production implementation remains in force until an adoption decision.

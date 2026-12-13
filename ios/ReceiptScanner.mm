@@ -114,6 +114,8 @@ static NSString *RNOcrErrorCode(NSError *error) {
     PHPickerConfiguration *config = [[PHPickerConfiguration alloc] init];
     config.filter         = [PHPickerFilter imagesFilter];
     config.selectionLimit = options.maxPages;
+    // Preserve the user's tap order for multi-page receipt selection (iOS 15+; package targets iOS 16+).
+    config.selection      = PHPickerConfigurationSelectionOrdered;
 
     RNGalleryPickerDelegate *delegate =
         [[RNGalleryPickerDelegate alloc] initWithOptions:options
