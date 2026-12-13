@@ -1,4 +1,4 @@
-import type { MergedOcrResult, ReceiptImage } from "./types";
+import type { MergeBoundaryDiagnostic, MergedOcrResult, ReceiptImage } from "./types";
 
 export interface PilotMatcher {
   getAbiVersion(): number;
@@ -28,8 +28,11 @@ export function mergeWithPilot(
   });
   const merged = [...(lines[0] ?? [])];
   const unmatched: number[] = [];
+  const textOnlyMatched: number[] = [];
+  const boundaryDiagnostics: MergeBoundaryDiagnostic[] = [];
   for (let index = 1; index < lines.length; index++) {
-    const previous = lines[index - 1] ?? [];
+    const boundaryIndex = index - 1;
+    const previous = lines[boundaryIndex] ?? [];
     const current = lines[index] ?? [];
     let count = 0;
     if (previous.length && current.length) {
@@ -44,7 +47,23 @@ export function mergeWithPilot(
         throw new Error("Invalid native overlap count");
       }
     }
-    if (count === 0) unmatched.push(index - 1);
+    if (count === 0) {
+      unmatched.push(boundaryIndex);
+      boundaryDiagnostics.push({
+        boundaryIndex,
+        evidence: "none",
+        matchedLineCount: 0,
+        removedLineCount: 0,
+      });
+    } else {
+      textOnlyMatched.push(boundaryIndex);
+      boundaryDiagnostics.push({
+        boundaryIndex,
+        evidence: "text-only",
+        matchedLineCount: count,
+        removedLineCount: count,
+      });
+    }
     for (const line of current.slice(count)) merged.push(line);
   }
   const sortedRejected = [...rejectedIndexes].sort((a, b) => a - b);
@@ -54,6 +73,8 @@ export function mergeWithPilot(
     pageUris: pages.map((page) => page.uri),
     unmatchedBoundaryIndexes: unmatched,
     rejectedPageIndexes: sortedRejected,
+    textOnlyMatchedBoundaryIndexes: textOnlyMatched,
+    boundaryDiagnostics,
   };
 }
 

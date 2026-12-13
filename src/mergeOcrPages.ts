@@ -1,4 +1,10 @@
-import type { MergedOcrResult, ReceiptImage } from "./types";
+import type {
+  MergeBoundaryDiagnostic,
+  MergeOcrOverlapPolicy,
+  MergeOcrPagesOptions,
+  MergedOcrResult,
+  ReceiptImage,
+} from "./types";
 
 /** An overlap must reach this many characters to prove a seam. */
 const MIN_WINDOW_CHARACTERS = 12;
@@ -14,9 +20,14 @@ const MIN_WINDOW_CHARACTERS = 12;
  */
 const MIN_DISTINCT_LINES = 2;
 
+const VALID_OVERLAP_POLICIES: readonly MergeOcrOverlapPolicy[] = [
+  "dedupe-text-only",
+  "preserve-unverified",
+];
+
 /**
- * Assembles the OCR text of one logical receipt from its pages, removing text
- * duplicated where two adjacent captures overlap.
+ * Assembles the OCR text of one logical receipt from its pages, removing or
+ * flagging text duplicated where two adjacent captures overlap.
  *
  * Pages are consumed in the order given and never reordered — deciding which
  * captures belong together is the caller's business, not this package's. Only
@@ -26,24 +37,30 @@ const MIN_DISTINCT_LINES = 2;
  * A seam whose overlap cannot be proven contributes both pages' lines in full
  * and records its boundary index.
  *
- * The one case where content *is* lost is irreducible: a receipt that prints
- * the same block twice, split so one copy ends a page and the other begins the
- * next, produces exactly the text a real overlap produces. The two are
- * indistinguishable from the strings alone, so the later copy is removed as a
- * duplicate. Requiring more lines only moves the counter-example.
+ * Because this merger inspects only OCR text, every matched seam carries
+ * `evidence: "text-only"` (never `"verified"`) in `boundaryDiagnostics` and is
+ * recorded in `textOnlyMatchedBoundaryIndexes`. A receipt that prints the same
+ * block twice, split so one copy ends a page and the other begins the next,
+ * produces the exact same text signal as a real overlap. Under the default
+ * `"dedupe-text-only"` policy, matched lines are removed for backward
+ * compatibility and flagged as text-only removals; under
+ * `"preserve-unverified"`, no lines are removed from text-only evidence alone.
  *
  * @param pages - Pages in native capture order.
  * @param rejectedPageIndexes - Pages the `ocrFloor` gate rejected. Pages with
  *                              no usable text are added automatically.
- * @returns The merged text and its completeness diagnostics.
- * @throws RangeError when an index falls outside `pages`.
+ * @param options - Optional overlap handling policy.
+ * @returns The merged text and its completeness and boundary-evidence diagnostics.
+ * @throws RangeError when an index falls outside `pages` or `overlapPolicy` is invalid.
  * @see `docs/specs/long-receipt-ocr-merge.md` for the normative contract.
  */
 export function mergeOcrPages(
   pages: readonly ReceiptImage[],
-  rejectedPageIndexes: readonly number[] = []
+  rejectedPageIndexes: readonly number[] = [],
+  options?: MergeOcrPagesOptions
 ): MergedOcrResult {
   validateRejectedIndexes(rejectedPageIndexes, pages.length);
+  const overlapPolicy = resolveOverlapPolicy(options);
 
   const linesByPage = pages.map((page) => nonEmptyLines(page.ocrText));
   const rejected = new Set(rejectedPageIndexes);
@@ -54,11 +71,14 @@ export function mergeOcrPages(
   const firstPageLines = linesByPage[0];
   const mergedLines: string[] = firstPageLines ? [...firstPageLines] : [];
   const unmatchedBoundaries: number[] = [];
+  const textOnlyMatchedBoundaries: number[] = [];
+  const boundaryDiagnostics: MergeBoundaryDiagnostic[] = [];
 
   for (let pageIndex = 1; pageIndex < linesByPage.length; pageIndex++) {
+    const boundaryIndex = pageIndex - 1;
     // Both reads are in range by the loop bounds; the fallback only satisfies
     // noUncheckedIndexedAccess.
-    const previousLines = linesByPage[pageIndex - 1] ?? [];
+    const previousLines = linesByPage[boundaryIndex] ?? [];
     const currentLines = linesByPage[pageIndex] ?? [];
     // A page with no text cannot prove a seam, so its boundary is unmatched.
     const overlapLines =
@@ -67,10 +87,36 @@ export function mergeOcrPages(
         : null;
 
     if (overlapLines === null) {
-      unmatchedBoundaries.push(pageIndex - 1);
+      unmatchedBoundaries.push(boundaryIndex);
+      boundaryDiagnostics.push({
+        boundaryIndex,
+        evidence: "none",
+        matchedLineCount: 0,
+        removedLineCount: 0,
+      });
       mergedLines.push(...currentLines);
       continue;
     }
+
+    textOnlyMatchedBoundaries.push(boundaryIndex);
+    if (overlapPolicy === "preserve-unverified") {
+      unmatchedBoundaries.push(boundaryIndex);
+      boundaryDiagnostics.push({
+        boundaryIndex,
+        evidence: "text-only",
+        matchedLineCount: overlapLines,
+        removedLineCount: 0,
+      });
+      mergedLines.push(...currentLines);
+      continue;
+    }
+
+    boundaryDiagnostics.push({
+      boundaryIndex,
+      evidence: "text-only",
+      matchedLineCount: overlapLines,
+      removedLineCount: overlapLines,
+    });
     mergedLines.push(...currentLines.slice(overlapLines));
   }
 
@@ -81,7 +127,21 @@ export function mergeOcrPages(
     pageUris: pages.map((page) => page.uri),
     unmatchedBoundaryIndexes: unmatchedBoundaries,
     rejectedPageIndexes: sortedRejected,
+    textOnlyMatchedBoundaryIndexes: textOnlyMatchedBoundaries,
+    boundaryDiagnostics,
   };
+}
+
+/** Validates and defaults merge options so untyped callers fail loudly. */
+function resolveOverlapPolicy(options: MergeOcrPagesOptions | undefined): MergeOcrOverlapPolicy {
+  if (options === undefined) return "dedupe-text-only";
+  if (typeof options !== "object" || options === null || Array.isArray(options)) {
+    throw new RangeError("mergeOcrPages options must be an object with overlapPolicy.");
+  }
+  const policy = options.overlapPolicy;
+  if (policy === undefined) return "dedupe-text-only";
+  if (VALID_OVERLAP_POLICIES.includes(policy)) return policy;
+  throw new RangeError(`Unsupported merge overlapPolicy: ${String(policy)}`);
 }
 
 /** Rejects indexes that do not address a page, rather than silently ignoring them. */

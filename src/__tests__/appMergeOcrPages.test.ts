@@ -37,10 +37,18 @@ describe("app-owned OCR page merge", () => {
       if (fixture.expectedError) {
         expect(() => mergeOcrPagesInApp(pages, fixture.rejectedPageIndexes)).toThrow(RangeError);
       } else {
-        expect(mergeOcrPagesInApp(pages, fixture.rejectedPageIndexes)).toEqual({
+        const merged = mergeOcrPagesInApp(pages, fixture.rejectedPageIndexes);
+        expect({
+          text: merged.text,
+          isComplete: merged.isComplete,
+          pageUris: merged.pageUris,
+          unmatchedBoundaryIndexes: merged.unmatchedBoundaryIndexes,
+          rejectedPageIndexes: merged.rejectedPageIndexes,
+        }).toEqual({
           ...fixture.expected,
           pageUris: pages.map((image) => image.uri),
         });
+        expect(merged.boundaryDiagnostics).toHaveLength(Math.max(0, pages.length - 1));
       }
     });
   }
@@ -73,9 +81,46 @@ describe("app-owned OCR page merge", () => {
       pageUris: pages.map((image) => image.uri),
       rejectedPageIndexes: [1],
       unmatchedBoundaryIndexes: [0, 1],
+      textOnlyMatchedBoundaryIndexes: [],
+      boundaryDiagnostics: [
+        { boundaryIndex: 0, evidence: "none", matchedLineCount: 0, removedLineCount: 0 },
+        { boundaryIndex: 1, evidence: "none", matchedLineCount: 0, removedLineCount: 0 },
+      ],
     });
     const legacy = await scan({ mergeOcrPages: true, maxPages: 3 });
     expect(mergeScanResultInApp(result)).toEqual(legacy.mergedOcr);
+  });
+
+  it("supports conservative preserve-unverified policy in app-owned merging", async () => {
+    const pages = [
+      page(0, "Header\nMilk 1L 1 2,000\nRamen 5pk 1 4,250"),
+      page(1, "Milk 1L 1 2,000\nRamen 5pk 1 4,250\nTotal 12,500"),
+    ];
+    native.scan.mockResolvedValueOnce({ status: "success", images: pages });
+    const result = await scan({ mergeOcrPages: false });
+
+    const conservative = mergeScanResultInApp(result, { overlapPolicy: "preserve-unverified" });
+    expect(conservative).toEqual({
+      text: "Header\nMilk 1L 1 2,000\nRamen 5pk 1 4,250\nMilk 1L 1 2,000\nRamen 5pk 1 4,250\nTotal 12,500",
+      isComplete: false,
+      pageUris: pages.map((image) => image.uri),
+      unmatchedBoundaryIndexes: [0],
+      rejectedPageIndexes: [],
+      textOnlyMatchedBoundaryIndexes: [0],
+      boundaryDiagnostics: [
+        { boundaryIndex: 0, evidence: "text-only", matchedLineCount: 2, removedLineCount: 0 },
+      ],
+    });
+
+    for (const bad of [
+      { overlapPolicy: "invalid" },
+      { overlapPolicy: null },
+      "preserve-unverified",
+      null,
+      [],
+    ]) {
+      expect(() => mergeOcrPagesInApp(pages, [], bad as never)).toThrow(RangeError);
+    }
   });
 
   it("keeps rejected text and diagnostics when every page is rejected", async () => {
@@ -91,6 +136,10 @@ describe("app-owned OCR page merge", () => {
       pageUris: ["file:///app/page-0.jpg", "file:///app/page-1.jpg"],
       rejectedPageIndexes: [0, 1],
       unmatchedBoundaryIndexes: [0],
+      textOnlyMatchedBoundaryIndexes: [],
+      boundaryDiagnostics: [
+        { boundaryIndex: 0, evidence: "none", matchedLineCount: 0, removedLineCount: 0 },
+      ],
     });
   });
 

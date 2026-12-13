@@ -73,31 +73,37 @@ The merge orchestration and the merger itself live in the JS layer for the same 
 `ScanReceiptOptions` gains one backward-compatible field:
 
 ```ts
+export type MergeOcrOverlapPolicy = "dedupe-text-only" | "preserve-unverified";
+
+export type MergeOcrPagesOptions = {
+  overlapPolicy?: MergeOcrOverlapPolicy;
+};
+
 /**
  * Merge OCR text across the captured pages into one ordered string on
- * {@link ScanReceiptResult.mergedOcr}, removing proven duplicate text where
- * two adjacent captures overlap. Page JPEGs are never combined — see
- * `docs/specs/long-receipt-ocr-merge.md` for why a single tall image would
- * lose text resolution.
+ * {@link ScanReceiptResult.mergedOcr}. Pass `true` for backward-compatible
+ * text-only deduplication (`overlapPolicy: "dedupe-text-only"`), or
+ * `{ overlapPolicy: "preserve-unverified" }` to preserve all lines without
+ * independent seam verification.
  *
  * Requires `ocr: true` and an integer `maxPages >= 2`.
  *
  * @defaultValue `false`
  */
-mergeOcrPages?: boolean;
+mergeOcrPages?: boolean | MergeOcrPagesOptions;
 ```
 
-`DEFAULT_SCAN_OPTIONS.mergeOcrPages` is `false`, so the option is forwarded to the native module like every other field.
-Both native option parsers read a fixed key whitelist (`ScanOptions.from` via `hasKey`, `RNScanOptions.optionsFromDictionary` via class checks with defaults) and ignore unknown keys, so forwarding a JS-only field is inert on both platforms.
+`DEFAULT_SCAN_OPTIONS.mergeOcrPages` is `false`. Before dispatching to native, `scan()` normalizes the forwarded JS-only field to a boolean; both native option parsers read a fixed key whitelist (`ScanOptions.from` via `hasKey`, `RNScanOptions.optionsFromDictionary` via class checks with defaults) and ignore unknown keys.
 
 ### Validation
 
-When `mergeOcrPages === true`, `scan()` throws **before** the native module is called — no scanner UI opens:
+When `mergeOcrPages` is enabled (`true` or an options object), `scan()` throws **before** the native module is called — no scanner UI opens:
 
-| Condition                           | Reason                                                                                                                                                                                              |
-| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ocr !== true`                      | There is no text to merge.                                                                                                                                                                          |
-| `maxPages` is not an integer `>= 2` | A merge needs at least one page boundary. The integer check is load-bearing: `NaN < 2` is false, so a bare comparison would let a non-finite value reach native, where it coerces to a single page. |
+| Condition                                        | Reason                                                                                                                                                                                              |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ocr !== true`                                   | There is no text to merge.                                                                                                                                                                          |
+| `maxPages` is not an integer `>= 2`              | A merge needs at least one page boundary. The integer check is load-bearing: `NaN < 2` is false, so a bare comparison would let a non-finite value reach native, where it coerces to a single page. |
+| `overlapPolicy` is not a recognized policy value | Untyped callers must fail loudly rather than silently choosing an unintended deduplication mode.                                                                                                    |
 
 The thrown error follows the existing single-class convention set by `InvalidOcrLanguageError` in `src/scan.native.tsx` — a typed `Error` subclass carrying a literal `code`. No new error hierarchy is introduced.
 
@@ -111,30 +117,47 @@ class InvalidMergeOptionError extends Error {
 
 ### Result
 
-`ScanReceiptResult` gains one optional field, populated when `mergeOcrPages === true` and the **native** scan succeeded:
+`ScanReceiptResult` gains one optional field, populated when `mergeOcrPages` is enabled and the **native** scan succeeded:
 
 ```ts
 mergedOcr?: MergedOcrResult;
 ```
 
 ```ts
+export type MergeOverlapEvidence = "none" | "text-only" | "verified";
+
+export type MergeBoundaryDiagnostic = {
+  /** Boundary index `i` is the seam between `pageUris[i]` and `pageUris[i + 1]`. */
+  boundaryIndex: number;
+  /** Evidence basis: `"none"`, `"text-only"`, or `"verified"` (never emitted by text-only matching). */
+  evidence: MergeOverlapEvidence;
+  /** Matched leading line count on `pageUris[i + 1]`. */
+  matchedLineCount: number;
+  /** Lines actually removed from `pageUris[i + 1]` (`0` when unmatched or preserved). */
+  removedLineCount: number;
+};
+
 export type MergedOcrResult = {
-  /** Merged text, newline-joined, in native page order with proven overlap removed once. */
+  /** Merged text, newline-joined, in native page order. */
   text: string;
   /**
    * True only when every adjacent boundary between the **returned** pages was
-   * proven and no returned page was rejected. It cannot detect a page the
-   * native layer dropped before returning (see "Known limitation" below), so
-   * it means "everything that came back joined up", not "the whole receipt is
-   * here".
+   * resolved under the active overlap policy and no returned page was rejected.
+   * It cannot detect a page the native layer dropped before returning (see
+   * "Known limitation" below), so it means "everything that came back joined
+   * up", not "the whole receipt is here".
    */
   isComplete: boolean;
-  /** Page URIs in native order. The index space for both index arrays below. */
+  /** Page URIs in native order. The index space for all boundary and page arrays below. */
   pageUris: string[];
   /** Boundary index `i` is the seam between `pageUris[i]` and `pageUris[i + 1]`. */
   unmatchedBoundaryIndexes: number[];
   /** Pages with no usable OCR text, or rejected by the OCR floor. */
   rejectedPageIndexes: number[];
+  /** Seams matched solely from OCR text, without independent non-text verification. */
+  textOnlyMatchedBoundaryIndexes?: number[];
+  /** Per-boundary evidence and line-removal counts in boundary order (`0 .. N - 2`). */
+  boundaryDiagnostics?: MergeBoundaryDiagnostic[];
 };
 ```
 
@@ -171,7 +194,7 @@ A duplicate page URI is an internal state error and throws rather than being sil
 
 ## Merge Algorithm
 
-Pure function, no I/O, no dependencies: `mergeOcrPages(pages, rejectedPageIndexes) -> MergedOcrResult`.
+Pure function, no I/O, no dependencies: `mergeOcrPages(pages, rejectedPageIndexes, options?) -> MergedOcrResult`.
 
 ### Line extraction
 
@@ -251,11 +274,17 @@ Write the receipt content as `R` and the page split at line `j`:
 - True overlap: `page0 = R[0..j]`, `page1 = R[i..n]` with `i <= j`. The repeated region is `R[i..j]` — one occurrence, captured twice.
 - False positive: `page0 = R[0..j]`, `page1 = R[j+1..n]` with no overlap at all, where `R[j-k+1..j] == R[j+1..j+k]` — two occurrences, captured once each.
 
-Both yield the same two strings, so **no rule over the seam text can separate them**. The merger removes the later copy and reports the seam proven; `isComplete` is `true` and two real rows are gone.
+Both yield the same two strings, so **no rule over the seam text can separate them**.
 
 Requiring more evidence does not close this. The distinct-line rule was raised to two after a single repeated row was found to merge; a receipt repeating a two-line block then defeats two, and any depth `N` is defeated by an `N`-line repeated block. Raising `N` without data on how often receipts repeat blocks of a given size would be tuning to whichever counter-example was found last.
 
-What actually helps is capture technique, and the guidance says so: overlap generously, so the real overlap is deeper than any block the receipt repeats — the deepest-match rule then picks the real one. Closing it properly needs evidence from outside the text (page geometry, or `ocrLines` positions), which is out of scope for a JS-layer merge.
+Instead, the merger exposes the uncertainty explicitly and offers a conservative mode without breaking existing callers:
+
+- **Evidence diagnostics (backward-compatible additive fields):** Every boundary `i` emits a `MergeBoundaryDiagnostic` with `evidence: "none" | "text-only" | "verified"`, `matchedLineCount`, and `removedLineCount`, and `textOnlyMatchedBoundaryIndexes` lists every seam inferred from text alone. The text-only JS merger never emits `"verified"`; that value is reserved for independent non-text proof.
+- **Default policy (`"dedupe-text-only"`):** Preserves API compatibility with `mergeOcrPages: true` and the shared v1 contract corpus by removing matched lines while explicitly flagging `evidence: "text-only"` and `removedLineCount > 0`.
+- **Conservative mode (`{ overlapPolicy: "preserve-unverified" }`):** Never removes lines from text-only evidence alone. Both pages' lines are kept in full (`removedLineCount: 0`), `matchedLineCount` still records the text candidate, the seam is added to both `textOnlyMatchedBoundaryIndexes` and `unmatchedBoundaryIndexes`, and `isComplete` is `false`. Original per-page `ocrText` and images are always preserved in both modes.
+
+What also helps at capture time is capture technique, and the guidance says so: overlap generously, so the real overlap is deeper than any block the receipt repeats — the deepest-match rule then picks the real one. Achieving `evidence: "verified"` still requires evidence from outside the text (page geometry, or visual registration), which remains out of scope for a text-only JS merge.
 
 ### Completeness
 

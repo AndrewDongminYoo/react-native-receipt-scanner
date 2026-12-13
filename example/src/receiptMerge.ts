@@ -1,5 +1,24 @@
 import type { ReceiptImage, ScanReceiptResult } from "react-native-receipt-scanner";
 
+/** Evidence basis for an adjacent-page seam decision. */
+export type AppMergeOverlapEvidence = "none" | "text-only" | "verified";
+
+/** Per-boundary diagnostic for an adjacent page seam. */
+export type AppMergeBoundaryDiagnostic = {
+  boundaryIndex: number;
+  evidence: AppMergeOverlapEvidence;
+  matchedLineCount: number;
+  removedLineCount: number;
+};
+
+/** Policy for handling text-only overlap matches without independent proof. */
+export type AppMergeOcrOverlapPolicy = "dedupe-text-only" | "preserve-unverified";
+
+/** Options for app-owned OCR page merging. */
+export type AppMergeOcrPagesOptions = {
+  overlapPolicy?: AppMergeOcrOverlapPolicy;
+};
+
 /** App-owned assembly result; completeness covers returned pages only. */
 export type AppMergedOcrResult = {
   text: string;
@@ -7,6 +26,8 @@ export type AppMergedOcrResult = {
   pageUris: string[];
   unmatchedBoundaryIndexes: number[];
   rejectedPageIndexes: number[];
+  textOnlyMatchedBoundaryIndexes?: number[];
+  boundaryDiagnostics?: AppMergeBoundaryDiagnostic[];
 };
 
 /** The app owns mergedOcr even after the library's legacy field is removed. */
@@ -28,9 +49,14 @@ const MIN_WINDOW_CHARACTERS = 12;
  */
 const MIN_DISTINCT_LINES = 2;
 
+const VALID_OVERLAP_POLICIES: readonly AppMergeOcrOverlapPolicy[] = [
+  "dedupe-text-only",
+  "preserve-unverified",
+];
+
 /**
- * Assembles the OCR text of one logical receipt from its pages, removing text
- * duplicated where two adjacent captures overlap.
+ * Assembles the OCR text of one logical receipt from its pages, removing or
+ * flagging text duplicated where two adjacent captures overlap.
  *
  * Pages are consumed in the order given and never reordered — deciding which
  * captures belong together is the caller's business, not this app's. Only
@@ -40,24 +66,27 @@ const MIN_DISTINCT_LINES = 2;
  * A seam whose overlap cannot be proven contributes both pages' lines in full
  * and records its boundary index.
  *
- * The one case where content *is* lost is irreducible: a receipt that prints
- * the same block twice, split so one copy ends a page and the other begins the
- * next, produces exactly the text a real overlap produces. The two are
- * indistinguishable from the strings alone, so the later copy is removed as a
- * duplicate. Requiring more lines only moves the counter-example.
+ * Because this merger inspects only OCR text, every matched seam carries
+ * `evidence: "text-only"` (never `"verified"`) in `boundaryDiagnostics` and is
+ * recorded in `textOnlyMatchedBoundaryIndexes`. Use
+ * `overlapPolicy: "preserve-unverified"` to keep all lines in full when no
+ * independent non-text verification is available.
  *
  * @param pages - Pages in native capture order.
  * @param rejectedPageIndexes - Pages the `ocrFloor` gate rejected. Pages with
  *                              no usable text are added automatically.
- * @returns The merged text and its completeness diagnostics.
- * @throws RangeError when an index falls outside `pages`.
+ * @param options - Optional overlap handling policy.
+ * @returns The merged text and its completeness and boundary-evidence diagnostics.
+ * @throws RangeError when an index falls outside `pages` or `overlapPolicy` is invalid.
  * @see `docs/specs/long-receipt-ocr-merge.md` for the normative contract.
  */
 export function mergeOcrPagesInApp(
   pages: readonly ReceiptImage[],
-  rejectedPageIndexes: readonly number[] = []
+  rejectedPageIndexes: readonly number[] = [],
+  options?: AppMergeOcrPagesOptions
 ): AppMergedOcrResult {
   validateRejectedIndexes(rejectedPageIndexes, pages.length);
+  const overlapPolicy = resolveAppOverlapPolicy(options);
 
   const linesByPage = pages.map((page) => nonEmptyLines(page.ocrText));
   const rejected = new Set(rejectedPageIndexes);
@@ -68,11 +97,14 @@ export function mergeOcrPagesInApp(
   const firstPageLines = linesByPage[0];
   const mergedLines: string[] = firstPageLines ? [...firstPageLines] : [];
   const unmatchedBoundaries: number[] = [];
+  const textOnlyMatchedBoundaries: number[] = [];
+  const boundaryDiagnostics: AppMergeBoundaryDiagnostic[] = [];
 
   for (let pageIndex = 1; pageIndex < linesByPage.length; pageIndex++) {
+    const boundaryIndex = pageIndex - 1;
     // Both reads are in range by the loop bounds; the fallback only satisfies
     // noUncheckedIndexedAccess.
-    const previousLines = linesByPage[pageIndex - 1] ?? [];
+    const previousLines = linesByPage[boundaryIndex] ?? [];
     const currentLines = linesByPage[pageIndex] ?? [];
     // A page with no text cannot prove a seam, so its boundary is unmatched.
     const overlapLines =
@@ -81,10 +113,36 @@ export function mergeOcrPagesInApp(
         : null;
 
     if (overlapLines === null) {
-      unmatchedBoundaries.push(pageIndex - 1);
+      unmatchedBoundaries.push(boundaryIndex);
+      boundaryDiagnostics.push({
+        boundaryIndex,
+        evidence: "none",
+        matchedLineCount: 0,
+        removedLineCount: 0,
+      });
       mergedLines.push(...currentLines);
       continue;
     }
+
+    textOnlyMatchedBoundaries.push(boundaryIndex);
+    if (overlapPolicy === "preserve-unverified") {
+      unmatchedBoundaries.push(boundaryIndex);
+      boundaryDiagnostics.push({
+        boundaryIndex,
+        evidence: "text-only",
+        matchedLineCount: overlapLines,
+        removedLineCount: 0,
+      });
+      mergedLines.push(...currentLines);
+      continue;
+    }
+
+    boundaryDiagnostics.push({
+      boundaryIndex,
+      evidence: "text-only",
+      matchedLineCount: overlapLines,
+      removedLineCount: overlapLines,
+    });
     mergedLines.push(...currentLines.slice(overlapLines));
   }
 
@@ -95,7 +153,22 @@ export function mergeOcrPagesInApp(
     pageUris: pages.map((page) => page.uri),
     unmatchedBoundaryIndexes: unmatchedBoundaries,
     rejectedPageIndexes: sortedRejected,
+    textOnlyMatchedBoundaryIndexes: textOnlyMatchedBoundaries,
+    boundaryDiagnostics,
   };
+}
+
+function resolveAppOverlapPolicy(
+  options: AppMergeOcrPagesOptions | undefined
+): AppMergeOcrOverlapPolicy {
+  if (options === undefined) return "dedupe-text-only";
+  if (typeof options !== "object" || options === null || Array.isArray(options)) {
+    throw new RangeError("mergeOcrPagesInApp options must be an object with overlapPolicy.");
+  }
+  const policy = options.overlapPolicy;
+  if (policy === undefined) return "dedupe-text-only";
+  if (VALID_OVERLAP_POLICIES.includes(policy)) return policy;
+  throw new RangeError(`Unsupported merge overlapPolicy: ${String(policy)}`);
 }
 
 /** Rejects indexes that do not address a page, rather than silently ignoring them. */
@@ -186,7 +259,10 @@ function normalizeLine(line: string): string {
  * order metadata. Never infer order from the accepted/rejected partitions.
  * A native-dropped page remains unknowable: completeness covers returned pages.
  */
-export function mergeScanResultInApp(result: ScanReceiptResult): AppMergedOcrResult | undefined {
+export function mergeScanResultInApp(
+  result: ScanReceiptResult,
+  options?: AppMergeOcrPagesOptions
+): AppMergedOcrResult | undefined {
   if (result.status === "cancelled") return undefined;
   if (!result.pageUris) throw new Error("Original receipt page order metadata is missing.");
 
@@ -210,7 +286,7 @@ export function mergeScanResultInApp(result: ScanReceiptResult): AppMergedOcrRes
   for (const uri of byUri.keys()) {
     if (!seen.has(uri)) throw new Error(`Receipt page URI is not listed in original order: ${uri}`);
   }
-  return mergeOcrPagesInApp(orderedPages, rejectedPageIndexes);
+  return mergeOcrPagesInApp(orderedPages, rejectedPageIndexes, options);
 }
 
 class InvalidMergeOptionError extends Error {

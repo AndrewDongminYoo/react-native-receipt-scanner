@@ -157,9 +157,17 @@ export type ScanReceiptOptions = {
   ocrGeometry?: boolean;
   /**
    * Merge OCR text across the captured pages into one ordered string on
-   * {@link ScanReceiptResult.mergedOcr}, removing proven duplicate text where
-   * two adjacent captures overlap. Use it to read one receipt that was too
-   * long to capture in a single frame.
+   * {@link ScanReceiptResult.mergedOcr}, removing duplicate text where two
+   * adjacent captures overlap. Use it to read one receipt that was too long to
+   * capture in a single frame.
+   *
+   * Pass `true` for the backward-compatible default
+   * (`overlapPolicy: "dedupe-text-only"`), which removes text-only matched
+   * overlaps and flags each affected seam in
+   * {@link MergedOcrResult.textOnlyMatchedBoundaryIndexes} and
+   * {@link MergedOcrResult.boundaryDiagnostics}. Pass
+   * `{ overlapPolicy: "preserve-unverified" }` for conservative mode, which
+   * never removes lines based on text-only evidence alone.
    *
    * The page JPEGs are never combined — a single tall image would lose text
    * resolution on both platforms. Requires `ocr: true` and `maxPages` set to an
@@ -171,7 +179,7 @@ export type ScanReceiptOptions = {
    * @deprecated Merge in the consuming app using result.pageUris and the
    * example's app-owned reference. Retained until an announced breaking release.
    */
-  mergeOcrPages?: boolean;
+  mergeOcrPages?: boolean | MergeOcrPagesOptions;
 };
 
 /**
@@ -370,45 +378,111 @@ export type ReceiptImage = {
 };
 
 /**
+ * Evidence basis for an adjacent-page seam decision during OCR page merge.
+ *
+ * - `"none"` — no overlap was found at this boundary.
+ * - `"text-only"` — overlap was inferred solely from normalized OCR text, with
+ *   no independent visual or geometric verification. A repeated block split
+ *   across the boundary produces the same text signal as a real overlap.
+ * - `"verified"` — reserved for an overlap corroborated by independent
+ *   non-text evidence. The current text-only merger never emits `"verified"`.
+ */
+export type MergeOverlapEvidence = "none" | "text-only" | "verified";
+
+/**
+ * Per-boundary diagnostic for an adjacent page seam in {@link MergedOcrResult}.
+ * `boundaryIndex` refers to the seam between `pageUris[boundaryIndex]` and
+ * `pageUris[boundaryIndex + 1]`.
+ */
+export type MergeBoundaryDiagnostic = {
+  /** Seam index `i` between `pageUris[i]` and `pageUris[i + 1]`. */
+  boundaryIndex: number;
+  /** Evidence basis for the overlap decision at this seam. */
+  evidence: MergeOverlapEvidence;
+  /** Leading lines matched on `pageUris[i + 1]` (`0` when unmatched). */
+  matchedLineCount: number;
+  /**
+   * Leading lines actually removed from `pageUris[i + 1]`.
+   * Equals `matchedLineCount` when deduplicated, or `0` when preserved
+   * (unmatched seam or conservative `"preserve-unverified"` policy).
+   */
+  removedLineCount: number;
+};
+
+/**
+ * Policy for handling adjacent-page overlaps supported only by OCR text
+ * (with no independent non-text verification):
+ *
+ * - `"dedupe-text-only"` (default) — removes matched leading lines for backward
+ *   compatibility while flagging the seam as `evidence: "text-only"` in
+ *   {@link MergedOcrResult.boundaryDiagnostics} and
+ *   {@link MergedOcrResult.textOnlyMatchedBoundaryIndexes}.
+ * - `"preserve-unverified"` — conservative mode: never removes lines based on
+ *   text-only evidence alone. Keeps both pages' lines in full, records
+ *   `evidence: "text-only"` with `matchedLineCount > 0` and
+ *   `removedLineCount: 0`, adds the seam to `unmatchedBoundaryIndexes`, and
+ *   reports `isComplete: false`.
+ */
+export type MergeOcrOverlapPolicy = "dedupe-text-only" | "preserve-unverified";
+
+/** Options configuring cross-page OCR overlap handling. */
+export type MergeOcrPagesOptions = {
+  /**
+   * How to treat overlaps inferred solely from OCR text.
+   *
+   * @defaultValue `"dedupe-text-only"`
+   */
+  overlapPolicy?: MergeOcrOverlapPolicy;
+};
+
+/**
  * OCR text assembled across the pages of one logical receipt, plus the
- * diagnostics needed to tell a proven assembly from a partial one. Present
- * only when {@link ScanReceiptOptions.mergeOcrPages} is `true`.
+ * diagnostics needed to distinguish unmatched seams, text-only inferred
+ * overlaps, and independently verified overlaps. Present only when
+ * {@link ScanReceiptOptions.mergeOcrPages} is enabled.
  *
  * Pages are consumed in native capture order and never reordered — the
  * package does not infer which captures belong together. A seam whose
  * overlap could not be proven keeps both pages' text in full and records its
  * index.
  *
- * Content is lost in one irreducible case: a receipt that prints the same block
- * twice, split so one copy ends a page and the next begins with the other,
- * yields exactly the text a real overlap yields. The later copy is removed as a
- * duplicate and `isComplete` still reports `true`.
+ * Because the current JS merger inspects only OCR text, every matched overlap
+ * is reported with `evidence: "text-only"` (never `"verified"`). A receipt
+ * that prints the same block twice across a page boundary produces the same
+ * text signal as a real overlap: under `"dedupe-text-only"` (default) the
+ * later copy is removed and flagged in `textOnlyMatchedBoundaryIndexes` /
+ * `boundaryDiagnostics`; under `"preserve-unverified"` no lines are removed.
  *
  * @see `docs/specs/long-receipt-ocr-merge.md` for the algorithm and thresholds.
  */
 export type MergedOcrResult = {
   /**
-   * Merged text, newline-joined, in native page order with each proven
-   * overlap removed exactly once.
+   * Merged text, newline-joined, in native page order with deduplicated
+   * overlaps removed once (or preserved in full under `"preserve-unverified"`).
    */
   text: string;
   /**
    * Only covers the pages that came back: it cannot detect a page the native
    * layer dropped before returning, so it means "everything returned joined
    * up", not "the whole receipt is here". True when every adjacent boundary
-   * between the returned pages was proven and no returned page was rejected.
+   * between the returned pages was resolved under the active overlap policy
+   * and no returned page was rejected. Under `"dedupe-text-only"`, check
+   * `textOnlyMatchedBoundaryIndexes` / `boundaryDiagnostics` to see whether
+   * matched seams relied on text-only inference without independent proof.
    */
   isComplete: boolean;
   /**
-   * Page URIs in native capture order. This is the index space for both index
-   * arrays below — the order survives the {@link OcrFloor} partition, which
-   * `images` / `rejectedImages` do not preserve.
+   * Page URIs in native capture order. This is the index space for the index
+   * arrays and boundary diagnostics below — the order survives the
+   * {@link OcrFloor} partition, which `images` / `rejectedImages` do not
+   * preserve.
    */
   pageUris: string[];
   /**
-   * Seams where no overlap could be proven. Index `i` is the boundary between
-   * `pageUris[i]` and `pageUris[i + 1]`, so a receipt of N pages has N-1
-   * possible entries.
+   * Seams where no overlap was applied (either no text overlap matched, or a
+   * text-only match was preserved under `"preserve-unverified"`). Index `i` is
+   * the boundary between `pageUris[i]` and `pageUris[i + 1]`, so a receipt of
+   * N pages has N-1 possible entries.
    */
   unmatchedBoundaryIndexes: number[];
   /**
@@ -417,6 +491,19 @@ export type MergedOcrResult = {
    * and still contribute whatever text they had.
    */
   rejectedPageIndexes: number[];
+  /**
+   * Seams where an overlap matched solely from OCR text (no independent
+   * non-text verification). Index `i` is the seam between `pageUris[i]` and
+   * `pageUris[i + 1]`. Always populated by updated runtimes; optional for
+   * source compatibility with older result objects.
+   */
+  textOnlyMatchedBoundaryIndexes?: number[];
+  /**
+   * Per-boundary overlap evidence and removal diagnostics in boundary order
+   * (`0 .. pageUris.length - 2`). Always populated by updated runtimes;
+   * optional for source compatibility with older result objects.
+   */
+  boundaryDiagnostics?: MergeBoundaryDiagnostic[];
 };
 
 /**
@@ -451,7 +538,7 @@ export type ScanReceiptResult = {
   pageUris?: string[];
   /**
    * Cross-page OCR assembly. Present whenever
-   * {@link ScanReceiptOptions.mergeOcrPages} is `true` and the scan captured
+   * {@link ScanReceiptOptions.mergeOcrPages} is enabled and the scan captured
    * something — including a `"rejected"` result, where the diagnostics are
    * what tell the consumer whether to ask for a re-shoot. Absent for
    * `"cancelled"`, which captured nothing.

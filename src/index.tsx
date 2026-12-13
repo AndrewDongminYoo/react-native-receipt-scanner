@@ -9,6 +9,10 @@ export { getOcrCapabilities, scan } from "./scan";
 export type {
   AndroidOcrCapabilities,
   IosOcrCapabilities,
+  MergeBoundaryDiagnostic,
+  MergeOcrOverlapPolicy,
+  MergeOcrPagesOptions,
+  MergeOverlapEvidence,
   MergedOcrResult,
   OcrCapabilities,
   ScanReceiptOptions,
