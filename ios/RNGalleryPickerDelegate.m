@@ -80,6 +80,7 @@ static VNDetectRectanglesRequest *MakeReceiptRectangleRequest(float minimumConfi
 // concurrent `presentViewController:` calls.
 @property (nonatomic, strong) NSArray<PHPickerResult *>          *queuedItems;
 @property (nonatomic, assign) NSInteger                           queueIndex;
+@property (nonatomic, assign) NSInteger                           discardedPageCount;
 @end
 
 @implementation RNGalleryPickerDelegate
@@ -90,13 +91,14 @@ static VNDetectRectanglesRequest *MakeReceiptRectangleRequest(float minimumConfi
                          reject:(RNRejectBlock)reject {
     self = [super init];
     if (self) {
-        _options           = options;
-        _presentingVC      = presentingVC;
-        _resolve           = resolve;
-        _reject            = reject;
-        _results           = [NSMutableArray new];
-        _queuedItems       = @[];
-        _queueIndex        = 0;
+        _options            = options;
+        _presentingVC       = presentingVC;
+        _resolve            = resolve;
+        _reject             = reject;
+        _results            = [NSMutableArray new];
+        _queuedItems        = @[];
+        _queueIndex         = 0;
+        _discardedPageCount = 0;
     }
     return self;
 }
@@ -106,7 +108,7 @@ didFinishPicking:(NSArray<PHPickerResult *> *)results {
 
     if (results.count == 0) {
         [picker dismissViewControllerAnimated:YES completion:^{
-            self.resolve(@{ @"status": @"cancelled", @"images": @[] });
+            self.resolve(@{ @"status": @"cancelled", @"images": @[], @"discardedPageCount": @0 });
         }];
         return;
     }
@@ -115,8 +117,9 @@ didFinishPicking:(NSArray<PHPickerResult *> *)results {
         [RNImageProcessor deletePreviousSessionFiles];
         // Serial queue — see AGENTS.md anti-pattern: concurrent presentViewController:
         // on the same presenter is silently rejected by UIKit.
-        self.queuedItems = results;
-        self.queueIndex  = 0;
+        self.queuedItems        = results;
+        self.queueIndex         = 0;
+        self.discardedPageCount = 0;
         [self processNextQueuedItem];
     }];
 }
@@ -127,9 +130,13 @@ didFinishPicking:(NSArray<PHPickerResult *> *)results {
 - (void)processNextQueuedItem {
     if (self.queueIndex >= (NSInteger)self.queuedItems.count) {
         if (self.results.count > 0) {
-            self.resolve(@{ @"status": @"success",   @"images": [self.results copy] });
+            self.resolve(@{
+                @"status": @"success",
+                @"images": [self.results copy],
+                @"discardedPageCount": @(self.discardedPageCount),
+            });
         } else {
-            self.resolve(@{ @"status": @"cancelled", @"images": @[] });
+            self.resolve(@{ @"status": @"cancelled", @"images": @[], @"discardedPageCount": @0 });
         }
         return;
     }
@@ -414,12 +421,17 @@ static NSString * _Nullable OriginFromExifFields(NSString *make, NSString *model
     [self didFinishOneItem:[img copy]];
 }
 
-// Called once per queued photo. `imageResult == nil` means the user cancelled
-// that photo's crop editor — skip it and continue the batch, matching the
-// Android CropEditorActivity flow.
+// Called once per queued photo. `imageResult == nil` means that selected photo
+// was either cancelled in the crop editor or failed to load/decode/encode —
+// count it in `discardedPageCount` and continue the batch so callers can detect
+// an incomplete multi-page gallery selection.
 - (void)didFinishOneItem:(nullable NSDictionary *)imageResult {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (imageResult) [self.results addObject:imageResult];
+        if (imageResult) {
+            [self.results addObject:imageResult];
+        } else {
+            self.discardedPageCount++;
+        }
         [self processNextQueuedItem];
     });
 }

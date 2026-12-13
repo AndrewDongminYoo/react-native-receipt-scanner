@@ -462,11 +462,10 @@ export type MergedOcrResult = {
    */
   text: string;
   /**
-   * Only covers the pages that came back: it cannot detect a page the native
-   * layer dropped before returning, so it means "everything returned joined
-   * up", not "the whole receipt is here". True when every adjacent boundary
-   * between the returned pages was resolved under the active overlap policy
-   * and no returned page was rejected. Under `"dedupe-text-only"`, check
+   * True when every adjacent boundary between the returned pages was resolved
+   * under the active overlap policy, no returned page was rejected, and no
+   * captured/selected page was discarded by the native layer
+   * (`discardedPageCount === 0`). Under `"dedupe-text-only"`, check
    * `textOnlyMatchedBoundaryIndexes` / `boundaryDiagnostics` to see whether
    * matched seams relied on text-only inference without independent proof.
    */
@@ -491,6 +490,14 @@ export type MergedOcrResult = {
    * and still contribute whatever text they had.
    */
   rejectedPageIndexes: number[];
+  /**
+   * Number of captured or selected pages discarded by the native layer before
+   * returning to JS (for example, an iOS page whose decode/encode failed or a
+   * gallery item dismissed in a multi-page batch). Any positive value forces
+   * `isComplete` to `false`. Always populated by updated runtimes; optional
+   * for source compatibility with older result objects.
+   */
+  discardedPageCount?: number;
   /**
    * Seams where an overlap matched solely from OCR text (no independent
    * non-text verification). Index `i` is the seam between `pageUris[i]` and
@@ -533,9 +540,17 @@ export type ScanReceiptResult = {
    * All returned page URIs in native order, before OCR-floor partitioning,
    * including rejected pages. Updated runtimes always populate this field;
    * it is optional for compatibility with older results. Empty on cancellation.
-   * It cannot identify a page discarded before the native result reached JS.
    */
   pageUris?: string[];
+  /**
+   * Number of captured or selected pages dropped by the native layer before
+   * returning to JS (for example, an iOS camera page whose JPEG encode failed,
+   * or an iOS gallery item that failed to decode/encode or was dismissed in a
+   * multi-page batch). Always `0` on Android (which rejects the full scan on
+   * per-page failure), on cancellation, and on the web fallback. Optional for
+   * source compatibility with older results.
+   */
+  discardedPageCount?: number;
   /**
    * Cross-page OCR assembly. Present whenever
    * {@link ScanReceiptOptions.mergeOcrPages} is enabled and the scan captured

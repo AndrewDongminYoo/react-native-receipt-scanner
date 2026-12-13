@@ -38,6 +38,7 @@
 
         NSMutableArray<NSDictionary *> *images = [NSMutableArray new];
         NSInteger limit = MIN((NSInteger)scan.pageCount, strongSelf.options.maxPages);
+        NSInteger discardedPageCount = 0;
 
         for (NSInteger i = 0; i < limit; i++) {
             UIImage *page       = [scan imageOfPageAtIndex:i];
@@ -87,7 +88,10 @@
                                includeRawExif:strongSelf.options.includeRawExif
                                         error:&err];
             if (rotatedCG) CGImageRelease(rotatedCG);
-            if (!processed) continue;
+            if (!processed) {
+                discardedPageCount++;
+                continue;
+            }
 
             // Vision measured the boxes on the frame the winning pass ran on. When
             // that same rotation gets baked into the output the two frames agree;
@@ -130,7 +134,11 @@
             if (images.count == 0 && limit > 0) {
                 strongSelf.reject(@"PROCESSING_FAILED", @"All scanned pages failed to process", nil);
             } else {
-                strongSelf.resolve(@{@"status": @"success", @"images": images});
+                strongSelf.resolve(@{
+                    @"status": @"success",
+                    @"images": images,
+                    @"discardedPageCount": @(discardedPageCount),
+                });
             }
         });
     });
@@ -138,7 +146,7 @@
 
 - (void)documentCameraViewControllerDidCancel:(VNDocumentCameraViewController *)controller {
     [controller dismissViewControllerAnimated:YES completion:nil];
-    self.resolve(@{@"status": @"cancelled", @"images": @[]});
+    self.resolve(@{@"status": @"cancelled", @"images": @[], @"discardedPageCount": @0});
 }
 
 - (void)documentCameraViewController:(VNDocumentCameraViewController *)controller

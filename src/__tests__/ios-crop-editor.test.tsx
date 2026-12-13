@@ -53,3 +53,20 @@ describe("iOS scan options", () => {
     expect(scanOptions).toContain("[src isKindOfClass:[NSString class]]");
   });
 });
+
+describe("iOS discardedPageCount reporting", () => {
+  it("tracks and resolves discardedPageCount in both camera and gallery delegates", () => {
+    const cameraDelegate = iosSource("RNDocumentCameraDelegate.m");
+    const galleryDelegate = iosSource("RNGalleryPickerDelegate.m");
+
+    expect(cameraDelegate).toContain("NSInteger discardedPageCount = 0;");
+    expect(cameraDelegate).toContain("discardedPageCount++;");
+    expect(cameraDelegate).toContain('@"discardedPageCount": @(discardedPageCount)');
+    expect(cameraDelegate).toContain('@"discardedPageCount": @0');
+
+    expect(galleryDelegate).toContain("discardedPageCount;");
+    expect(galleryDelegate).toContain("self.discardedPageCount++;");
+    expect(galleryDelegate).toContain('@"discardedPageCount": @(self.discardedPageCount)');
+    expect(galleryDelegate).toContain('@"discardedPageCount": @0');
+  });
+});

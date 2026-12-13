@@ -17,15 +17,17 @@ export type AppMergeOcrOverlapPolicy = "dedupe-text-only" | "preserve-unverified
 /** Options for app-owned OCR page merging. */
 export type AppMergeOcrPagesOptions = {
   overlapPolicy?: AppMergeOcrOverlapPolicy;
+  discardedPageCount?: number;
 };
 
-/** App-owned assembly result; completeness covers returned pages only. */
+/** App-owned assembly result; completeness accounts for native discarded pages too. */
 export type AppMergedOcrResult = {
   text: string;
   isComplete: boolean;
   pageUris: string[];
   unmatchedBoundaryIndexes: number[];
   rejectedPageIndexes: number[];
+  discardedPageCount?: number;
   textOnlyMatchedBoundaryIndexes?: number[];
   boundaryDiagnostics?: AppMergeBoundaryDiagnostic[];
 };
@@ -86,7 +88,7 @@ export function mergeOcrPagesInApp(
   options?: AppMergeOcrPagesOptions
 ): AppMergedOcrResult {
   validateRejectedIndexes(rejectedPageIndexes, pages.length);
-  const overlapPolicy = resolveAppOverlapPolicy(options);
+  const { overlapPolicy, discardedPageCount } = resolveAppMergeInputs(options);
 
   const linesByPage = pages.map((page) => nonEmptyLines(page.ocrText));
   const rejected = new Set(rejectedPageIndexes);
@@ -149,26 +151,47 @@ export function mergeOcrPagesInApp(
   const sortedRejected = [...rejected].sort((a, b) => a - b);
   return {
     text: mergedLines.join("\n"),
-    isComplete: pages.length > 0 && sortedRejected.length === 0 && unmatchedBoundaries.length === 0,
+    isComplete:
+      pages.length > 0 &&
+      sortedRejected.length === 0 &&
+      unmatchedBoundaries.length === 0 &&
+      discardedPageCount === 0,
     pageUris: pages.map((page) => page.uri),
     unmatchedBoundaryIndexes: unmatchedBoundaries,
     rejectedPageIndexes: sortedRejected,
+    discardedPageCount,
     textOnlyMatchedBoundaryIndexes: textOnlyMatchedBoundaries,
     boundaryDiagnostics,
   };
 }
 
-function resolveAppOverlapPolicy(
-  options: AppMergeOcrPagesOptions | undefined
-): AppMergeOcrOverlapPolicy {
-  if (options === undefined) return "dedupe-text-only";
+function resolveAppMergeInputs(options: AppMergeOcrPagesOptions | undefined): {
+  overlapPolicy: AppMergeOcrOverlapPolicy;
+  discardedPageCount: number;
+} {
+  if (options === undefined) {
+    return { overlapPolicy: "dedupe-text-only", discardedPageCount: 0 };
+  }
   if (typeof options !== "object" || options === null || Array.isArray(options)) {
     throw new RangeError("mergeOcrPagesInApp options must be an object with overlapPolicy.");
   }
   const policy = options.overlapPolicy;
-  if (policy === undefined) return "dedupe-text-only";
-  if (VALID_OVERLAP_POLICIES.includes(policy)) return policy;
-  throw new RangeError(`Unsupported merge overlapPolicy: ${String(policy)}`);
+  let overlapPolicy: AppMergeOcrOverlapPolicy;
+  if (policy === undefined) {
+    overlapPolicy = "dedupe-text-only";
+  } else if (VALID_OVERLAP_POLICIES.includes(policy)) {
+    overlapPolicy = policy;
+  } else {
+    throw new RangeError(`Unsupported merge overlapPolicy: ${String(policy)}`);
+  }
+  const discarded = options.discardedPageCount;
+  if (discarded === undefined) {
+    return { overlapPolicy, discardedPageCount: 0 };
+  }
+  if (typeof discarded === "number" && Number.isInteger(discarded) && discarded >= 0) {
+    return { overlapPolicy, discardedPageCount: discarded };
+  }
+  throw new RangeError(`Invalid discardedPageCount: ${String(discarded)}`);
 }
 
 /** Rejects indexes that do not address a page, rather than silently ignoring them. */
@@ -257,7 +280,7 @@ function normalizeLine(line: string): string {
 /**
  * Restores every returned page, including floor rejects, using scan's original
  * order metadata. Never infer order from the accepted/rejected partitions.
- * A native-dropped page remains unknowable: completeness covers returned pages.
+ * Propagates native `discardedPageCount` so dropped pages mark `isComplete: false`.
  */
 export function mergeScanResultInApp(
   result: ScanReceiptResult,
@@ -286,7 +309,15 @@ export function mergeScanResultInApp(
   for (const uri of byUri.keys()) {
     if (!seen.has(uri)) throw new Error(`Receipt page URI is not listed in original order: ${uri}`);
   }
-  return mergeOcrPagesInApp(orderedPages, rejectedPageIndexes, options);
+  const resolved = resolveAppMergeInputs(options);
+  const discardedPageCount =
+    options?.discardedPageCount !== undefined
+      ? resolved.discardedPageCount
+      : result.discardedPageCount;
+  return mergeOcrPagesInApp(orderedPages, rejectedPageIndexes, {
+    overlapPolicy: resolved.overlapPolicy,
+    ...(discardedPageCount === undefined ? {} : { discardedPageCount }),
+  });
 }
 
 class InvalidMergeOptionError extends Error {

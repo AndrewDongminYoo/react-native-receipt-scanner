@@ -81,6 +81,7 @@ describe("app-owned OCR page merge", () => {
       pageUris: pages.map((image) => image.uri),
       rejectedPageIndexes: [1],
       unmatchedBoundaryIndexes: [0, 1],
+      discardedPageCount: 0,
       textOnlyMatchedBoundaryIndexes: [],
       boundaryDiagnostics: [
         { boundaryIndex: 0, evidence: "none", matchedLineCount: 0, removedLineCount: 0 },
@@ -106,6 +107,7 @@ describe("app-owned OCR page merge", () => {
       pageUris: pages.map((image) => image.uri),
       unmatchedBoundaryIndexes: [0],
       rejectedPageIndexes: [],
+      discardedPageCount: 0,
       textOnlyMatchedBoundaryIndexes: [0],
       boundaryDiagnostics: [
         { boundaryIndex: 0, evidence: "text-only", matchedLineCount: 2, removedLineCount: 0 },
@@ -115,12 +117,33 @@ describe("app-owned OCR page merge", () => {
     for (const bad of [
       { overlapPolicy: "invalid" },
       { overlapPolicy: null },
+      { discardedPageCount: -1 },
+      { discardedPageCount: 1.5 },
       "preserve-unverified",
       null,
       [],
     ]) {
       expect(() => mergeOcrPagesInApp(pages, [], bad as never)).toThrow(RangeError);
     }
+  });
+
+  it("propagates native discardedPageCount in app-owned merging and marks incomplete", async () => {
+    const pages = [
+      page(0, "Header\nMilk 1L 1 2,000\nRamen 5pk 1 4,250"),
+      page(1, "Milk 1L 1 2,000\nRamen 5pk 1 4,250\nTotal 12,500"),
+    ];
+    native.scan.mockResolvedValueOnce({
+      status: "success",
+      images: pages,
+      discardedPageCount: 2,
+    });
+    const result = await scan({ mergeOcrPages: false });
+    const merged = mergeScanResultInApp(result);
+
+    expect(result.discardedPageCount).toBe(2);
+    expect(merged?.discardedPageCount).toBe(2);
+    expect(merged?.unmatchedBoundaryIndexes).toEqual([]);
+    expect(merged?.isComplete).toBe(false);
   });
 
   it("keeps rejected text and diagnostics when every page is rejected", async () => {
@@ -136,6 +159,7 @@ describe("app-owned OCR page merge", () => {
       pageUris: ["file:///app/page-0.jpg", "file:///app/page-1.jpg"],
       rejectedPageIndexes: [0, 1],
       unmatchedBoundaryIndexes: [0],
+      discardedPageCount: 0,
       textOnlyMatchedBoundaryIndexes: [],
       boundaryDiagnostics: [
         { boundaryIndex: 0, evidence: "none", matchedLineCount: 0, removedLineCount: 0 },

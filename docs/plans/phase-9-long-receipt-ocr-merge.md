@@ -78,3 +78,10 @@ A device pass was run before the 0.9.0 release and the maintainer confirmed the 
 The open question is one specific number: seam matching requires the two captures' OCR to be **character-identical** after normalization, and how often a real recognizer reproduces a line exactly across two photographs of it has not been counted. Count proven versus unproven seams on a genuinely long receipt, one device per platform, before deciding anything about the algorithm.
 
 Read the outcome as a design input, not a test failure. Frequent unproven seams do not mean the thresholds need loosening — that path was measured and removed (see the spec's "Why equality"). They would mean the next step is a digit-aware comparison: require the digit runs to match, allow fuzz elsewhere.
+
+## Correction (2026-12-13)
+
+The `isComplete` limitation under "Key decisions" no longer holds.
+Both iOS delegates now count the pages they drop and return the count as `discardedPageCount`, and Android always returns `0` because it rejects the whole scan on any per-image failure.
+Any positive `discardedPageCount` forces `isComplete` to `false`.
+The current contract is in [`../specs/long-receipt-ocr-merge.md`](../specs/long-receipt-ocr-merge.md) and [`../notes/adr-008-long-receipt-merge-boundary.md`](../notes/adr-008-long-receipt-merge-boundary.md).

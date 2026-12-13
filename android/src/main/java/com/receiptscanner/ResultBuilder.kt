@@ -152,6 +152,9 @@ object ResultBuilder {
           images.forEach { arr.pushMap(it) }
         },
       )
+      // Android rejects the entire scan on any per-image failure and never
+      // returns a partial batch, so discardedPageCount is always 0.
+      putInt("discardedPageCount", 0)
     }
 
   /** Builds the `status: "cancelled"` envelope (user dismissed the flow). */
@@ -159,5 +162,6 @@ object ResultBuilder {
     Arguments.createMap().apply {
       putString("status", "cancelled")
       putArray("images", Arguments.createArray())
+      putInt("discardedPageCount", 0)
     }
 }

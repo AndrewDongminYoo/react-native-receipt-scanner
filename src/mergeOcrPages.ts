@@ -57,10 +57,10 @@ const VALID_OVERLAP_POLICIES: readonly MergeOcrOverlapPolicy[] = [
 export function mergeOcrPages(
   pages: readonly ReceiptImage[],
   rejectedPageIndexes: readonly number[] = [],
-  options?: MergeOcrPagesOptions
+  options?: MergeOcrPagesOptions & { discardedPageCount?: number }
 ): MergedOcrResult {
   validateRejectedIndexes(rejectedPageIndexes, pages.length);
-  const overlapPolicy = resolveOverlapPolicy(options);
+  const { overlapPolicy, discardedPageCount } = resolveMergeInputs(options);
 
   const linesByPage = pages.map((page) => nonEmptyLines(page.ocrText));
   const rejected = new Set(rejectedPageIndexes);
@@ -123,25 +123,47 @@ export function mergeOcrPages(
   const sortedRejected = [...rejected].sort((a, b) => a - b);
   return {
     text: mergedLines.join("\n"),
-    isComplete: pages.length > 0 && sortedRejected.length === 0 && unmatchedBoundaries.length === 0,
+    isComplete:
+      pages.length > 0 &&
+      sortedRejected.length === 0 &&
+      unmatchedBoundaries.length === 0 &&
+      discardedPageCount === 0,
     pageUris: pages.map((page) => page.uri),
     unmatchedBoundaryIndexes: unmatchedBoundaries,
     rejectedPageIndexes: sortedRejected,
+    discardedPageCount,
     textOnlyMatchedBoundaryIndexes: textOnlyMatchedBoundaries,
     boundaryDiagnostics,
   };
 }
 
 /** Validates and defaults merge options so untyped callers fail loudly. */
-function resolveOverlapPolicy(options: MergeOcrPagesOptions | undefined): MergeOcrOverlapPolicy {
-  if (options === undefined) return "dedupe-text-only";
+function resolveMergeInputs(
+  options: (MergeOcrPagesOptions & { discardedPageCount?: number }) | undefined
+): { overlapPolicy: MergeOcrOverlapPolicy; discardedPageCount: number } {
+  if (options === undefined) {
+    return { overlapPolicy: "dedupe-text-only", discardedPageCount: 0 };
+  }
   if (typeof options !== "object" || options === null || Array.isArray(options)) {
     throw new RangeError("mergeOcrPages options must be an object with overlapPolicy.");
   }
   const policy = options.overlapPolicy;
-  if (policy === undefined) return "dedupe-text-only";
-  if (VALID_OVERLAP_POLICIES.includes(policy)) return policy;
-  throw new RangeError(`Unsupported merge overlapPolicy: ${String(policy)}`);
+  let overlapPolicy: MergeOcrOverlapPolicy;
+  if (policy === undefined) {
+    overlapPolicy = "dedupe-text-only";
+  } else if (VALID_OVERLAP_POLICIES.includes(policy)) {
+    overlapPolicy = policy;
+  } else {
+    throw new RangeError(`Unsupported merge overlapPolicy: ${String(policy)}`);
+  }
+  const discarded = options.discardedPageCount;
+  if (discarded === undefined) {
+    return { overlapPolicy, discardedPageCount: 0 };
+  }
+  if (typeof discarded === "number" && Number.isInteger(discarded) && discarded >= 0) {
+    return { overlapPolicy, discardedPageCount: discarded };
+  }
+  throw new RangeError(`Invalid discardedPageCount: ${String(discarded)}`);
 }
 
 /** Rejects indexes that do not address a page, rather than silently ignoring them. */
