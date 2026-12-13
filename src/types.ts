@@ -545,9 +545,11 @@ export type ScanReceiptResult = {
   /**
    * Number of captured or selected pages dropped by the native layer before
    * returning to JS (for example, an iOS camera page whose JPEG encode failed,
-   * or an iOS gallery item that failed to decode/encode or was dismissed in a
-   * multi-page batch). Always `0` on Android (which rejects the full scan on
-   * per-page failure), on cancellation, and on the web fallback. Optional for
+   * an iOS camera page captured beyond `maxPages` (VisionKit has no capture
+   * limit), or an iOS gallery item that failed to decode/encode or was
+   * dismissed in a multi-page batch). Always `0` on Android (which caps capture
+   * at `maxPages` and rejects the full scan on per-page failure), on
+   * cancellation, and on the web fallback. Optional for
    * source compatibility with older results.
    */
   discardedPageCount?: number;

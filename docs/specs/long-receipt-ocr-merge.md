@@ -295,7 +295,7 @@ Although `maxPages >= 2` is required to enable the flag, a user may still finish
 
 **Both iOS paths** can return fewer pages than the user captured or picked and now report the count in `discardedPageCount`:
 
-- iOS camera: `RNDocumentCameraDelegate` increments `discardedPageCount` when `continue` skips a page that failed processing (and still rejects with `PROCESSING_FAILED` if _every_ page failed).
+- iOS camera: `RNDocumentCameraDelegate` starts `discardedPageCount` at the number of pages captured beyond `maxPages` (VisionKit offers no capture limit, so the delegate processes only the first `maxPages`) and increments it when `continue` skips a page that failed processing (and still rejects with `PROCESSING_FAILED` if _every_ page failed).
 - iOS gallery: `RNGalleryPickerDelegate.didFinishOneItem:` increments `discardedPageCount` whenever a selected item produces `nil` (failed load/decode/crop/encode or dismissed crop editor) while remaining items succeed.
 - Android: `ResultBuilder` always reports `discardedPageCount: 0`. Android never returns a partial batch (`CropEditorActivity.failAndFinish` returns `EXTRA_ERROR` -> `PROCESSING_FAILED`, cancellation returns cancelled, and a per-image error in `ReceiptScannerModule` rejects the whole scan).
 

@@ -38,7 +38,9 @@
 
         NSMutableArray<NSDictionary *> *images = [NSMutableArray new];
         NSInteger limit = MIN((NSInteger)scan.pageCount, strongSelf.options.maxPages);
-        NSInteger discardedPageCount = 0;
+        // VisionKit has no capture limit, so pages beyond maxPages were captured
+        // by the user and are dropped here: count them as discarded too.
+        NSInteger discardedPageCount = (NSInteger)scan.pageCount - limit;
 
         for (NSInteger i = 0; i < limit; i++) {
             UIImage *page       = [scan imageOfPageAtIndex:i];

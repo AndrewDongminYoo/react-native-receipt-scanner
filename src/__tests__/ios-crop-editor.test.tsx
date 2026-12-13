@@ -59,7 +59,10 @@ describe("iOS discardedPageCount reporting", () => {
     const cameraDelegate = iosSource("RNDocumentCameraDelegate.m");
     const galleryDelegate = iosSource("RNGalleryPickerDelegate.m");
 
-    expect(cameraDelegate).toContain("NSInteger discardedPageCount = 0;");
+    // Pages captured beyond maxPages are dropped by the delegate, so they count.
+    expect(cameraDelegate).toContain(
+      "NSInteger discardedPageCount = (NSInteger)scan.pageCount - limit;"
+    );
     expect(cameraDelegate).toContain("discardedPageCount++;");
     expect(cameraDelegate).toContain('@"discardedPageCount": @(discardedPageCount)');
     expect(cameraDelegate).toContain('@"discardedPageCount": @0');

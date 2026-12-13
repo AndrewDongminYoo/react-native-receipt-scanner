@@ -177,7 +177,7 @@ Rules:
 - Pages are merged in native capture order and never reordered. Only adjacent pages are compared, and repeated lines away from a seam (totals, headers) are always preserved.
 - Every matched seam from OCR text alone is tagged `evidence: "text-only"` (never `"verified"`) in `boundaryDiagnostics` and listed in `textOnlyMatchedBoundaryIndexes`. The default `"dedupe-text-only"` policy removes matched lines for backward compatibility; `{ overlapPolicy: "preserve-unverified" }` keeps both pages' lines in full (`removedLineCount: 0`, seam added to `unmatchedBoundaryIndexes`, `isComplete: false`) so repeated blocks at a page boundary are never silently deleted. See the spec's "Known false positive".
 - Per-page `ocrLines` geometry is **not** merged. Boxes from different pages live in different pixel spaces, so `mergedOcr.text` has no corresponding geometry.
-- `isComplete` accounts for native-dropped pages via `discardedPageCount`. On iOS, failed camera pages and failed or dismissed gallery items increment `discardedPageCount`, forcing `isComplete: false`. Android rejects the entire scan on per-page failure and always reports `discardedPageCount: 0`.
+- `isComplete` accounts for native-dropped pages via `discardedPageCount`. On iOS, failed camera pages, camera pages captured beyond `maxPages`, and failed or dismissed gallery items increment `discardedPageCount`, forcing `isComplete: false`. Android rejects the entire scan on per-page failure and always reports `discardedPageCount: 0`.
 
 The algorithm and its thresholds are normative in [`long-receipt-ocr-merge.md`](./long-receipt-ocr-merge.md).
 
@@ -236,7 +236,7 @@ type ScanReceiptResult = {
 ```
 
 `pageUris` snapshots every native-returned page before OCR-floor partitioning, independently of OCR or the legacy merge option.
-`discardedPageCount` reports how many captured or selected pages the native layer dropped before returning to JS (`0` on Android, cancellation, and web fallback; positive on iOS when a camera page fails processing or a gallery item fails/is dismissed in a multi-page batch).
+`discardedPageCount` reports how many captured or selected pages the native layer dropped before returning to JS (`0` on Android, cancellation, and web fallback; positive on iOS when a camera page fails processing or is captured beyond `maxPages`, or a gallery item fails/is dismissed in a multi-page batch).
 Updated runtimes always populate both fields; their optional types preserve compatibility with older result objects.
 The [app-owned reference](../../example/src/receiptMerge.ts) validates one-to-one coverage and propagates `discardedPageCount` into `isComplete`.
 
