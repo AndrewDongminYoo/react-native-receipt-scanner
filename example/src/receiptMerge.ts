@@ -281,6 +281,7 @@ function normalizeLine(line: string): string {
  * Restores every returned page, including floor rejects, using scan's original
  * order metadata. Never infer order from the accepted/rejected partitions.
  * Propagates native `discardedPageCount` so dropped pages mark `isComplete: false`.
+ * `options.discardedPageCount` applies only when the result carries no native count.
  */
 export function mergeScanResultInApp(
   result: ScanReceiptResult,
@@ -310,13 +311,12 @@ export function mergeScanResultInApp(
     if (!seen.has(uri)) throw new Error(`Receipt page URI is not listed in original order: ${uri}`);
   }
   const resolved = resolveAppMergeInputs(options);
-  const discardedPageCount =
-    options?.discardedPageCount !== undefined
-      ? resolved.discardedPageCount
-      : result.discardedPageCount;
+  // A native count always wins: an option may only fill in for older results
+  // that carry none, never hide pages the native layer reported as dropped.
+  const discardedPageCount = result.discardedPageCount ?? resolved.discardedPageCount;
   return mergeOcrPagesInApp(orderedPages, rejectedPageIndexes, {
     overlapPolicy: resolved.overlapPolicy,
-    ...(discardedPageCount === undefined ? {} : { discardedPageCount }),
+    discardedPageCount,
   });
 }
 

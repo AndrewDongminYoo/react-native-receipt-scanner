@@ -146,6 +146,23 @@ describe("app-owned OCR page merge", () => {
     expect(merged?.isComplete).toBe(false);
   });
 
+  it("never lets an explicit discardedPageCount option hide a native discard count", async () => {
+    const pages = [
+      page(0, "Header\nMilk 1L 1 2,000\nRamen 5pk 1 4,250"),
+      page(1, "Milk 1L 1 2,000\nRamen 5pk 1 4,250\nTotal 12,500"),
+    ];
+    native.scan.mockResolvedValueOnce({
+      status: "success",
+      images: pages,
+      discardedPageCount: 2,
+    });
+    const result = await scan({ mergeOcrPages: false });
+    const merged = mergeScanResultInApp(result, { discardedPageCount: 0 });
+
+    expect(merged?.discardedPageCount).toBe(2);
+    expect(merged?.isComplete).toBe(false);
+  });
+
   it("keeps rejected text and diagnostics when every page is rejected", async () => {
     native.scan.mockResolvedValueOnce({
       status: "success",
