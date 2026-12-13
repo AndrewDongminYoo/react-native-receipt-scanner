@@ -64,7 +64,7 @@ OCR languages are **caller-provided BCP 47 hints** (`ScanReceiptOptions.ocrLangu
 ## CONVENTIONS
 
 - **Yarn 4 (Berry)** with `nodeLinker: node-modules`. `yarnPath: .yarn/releases/yarn-4.11.0.cjs`. No npm/pnpm.
-- **Node**: `.nvmrc` is the version source of truth (CI reads this); example app engines: `>= 22.11.0`.
+- **Node**: `.nvmrc` is the version source of truth (CI reads this); example app engines: `^22.22.2 || ^24.15.0 || >= 26.0.0`.
 - **TypeScript strict + extras**: `noUncheckedIndexedAccess`, `noUnusedLocals/Parameters`, `verbatimModuleSyntax`, `customConditions: ["react-native-strict-api"]`.
 - **ESLint flat config only** (`eslint.config.mjs`); extends `@react-native` + `prettier`; Prettier violations = errors.
 - **Prettier**: 100-col, double quotes, semicolons, trailing-comma `es5`, LF.
