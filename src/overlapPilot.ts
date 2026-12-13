@@ -73,6 +73,7 @@ export function mergeWithPilot(
     pageUris: pages.map((page) => page.uri),
     unmatchedBoundaryIndexes: unmatched,
     rejectedPageIndexes: sortedRejected,
+    discardedPageCount: 0,
     textOnlyMatchedBoundaryIndexes: textOnlyMatched,
     boundaryDiagnostics,
   };

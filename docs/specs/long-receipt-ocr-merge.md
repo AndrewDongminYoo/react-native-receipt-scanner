@@ -19,11 +19,10 @@ The consuming app should own page assembly; acquisition and per-page OCR remain 
 The [example reference](../../example/src/receiptMerge.ts) implements the unchanged behavior below and is checked against the existing shared corpus.
 The example uses that app-owned reference with the library merge option disabled.
 
-Updated runtimes return `ScanReceiptResult.pageUris` independently of the legacy option, recording all native-returned URIs before OCR-floor partitioning, including rejected pages.
-The field is optional in the type for compatibility with older result objects; the app reference explicitly rejects absent order metadata rather than guessing from the partitions.
-It validates one-to-one URI coverage, restores original returned-page order and preserves rejection and unmatched-boundary indexes.
+Updated runtimes return `ScanReceiptResult.pageUris` and `ScanReceiptResult.discardedPageCount` independently of the legacy option, recording all native-returned URIs before OCR-floor partitioning (including rejected pages) alongside the count of captured/selected pages dropped natively before reaching JS.
+The fields are optional in the type for compatibility with older result objects; the app reference explicitly rejects absent order metadata rather than guessing from the partitions.
+It validates one-to-one URI coverage, restores original returned-page order, preserves rejection and unmatched-boundary indexes, and propagates `discardedPageCount` into `isComplete`.
 Missing OCR text remains a rejected page; missing expected images, duplicate URIs and images unlisted in the order snapshot are explicit structural errors.
-Native-dropped pages remain unknowable without another native signal; completeness still covers returned pages only.
 
 The legacy option, `mergedOcr` result, defaults and validation remain available during migration.
 The deprecation is announced after the alternative's fixture and orchestration tests pass; removal belongs to a separately announced breaking release.
@@ -141,11 +140,9 @@ export type MergedOcrResult = {
   /** Merged text, newline-joined, in native page order. */
   text: string;
   /**
-   * True only when every adjacent boundary between the **returned** pages was
-   * resolved under the active overlap policy and no returned page was rejected.
-   * It cannot detect a page the native layer dropped before returning (see
-   * "Known limitation" below), so it means "everything that came back joined
-   * up", not "the whole receipt is here".
+   * True only when every adjacent boundary between the returned pages was
+   * resolved under the active overlap policy, no returned page was rejected,
+   * and `discardedPageCount === 0`.
    */
   isComplete: boolean;
   /** Page URIs in native order. The index space for all boundary and page arrays below. */
@@ -154,6 +151,8 @@ export type MergedOcrResult = {
   unmatchedBoundaryIndexes: number[];
   /** Pages with no usable OCR text, or rejected by the OCR floor. */
   rejectedPageIndexes: number[];
+  /** Native dropped-page count carried from `ScanReceiptResult.discardedPageCount`. */
+  discardedPageCount?: number;
   /** Seams matched solely from OCR text, without independent non-text verification. */
   textOnlyMatchedBoundaryIndexes?: number[];
   /** Per-boundary evidence and line-removal counts in boundary order (`0 .. N - 2`). */
@@ -288,21 +287,19 @@ What also helps at capture time is capture technique, and the guidance says so: 
 
 ### Completeness
 
-`isComplete` is true only when there is at least one page, `rejectedPageIndexes` is empty, and `unmatchedBoundaryIndexes` is empty.
-A single-page merge has no boundary to prove, so it is complete when that page has non-empty text **and** is absent from `rejectedPageIndexes` — a lone page the OCR floor rejected still makes the merge incomplete.
+`isComplete` is true only when there is at least one page, `rejectedPageIndexes` is empty, `unmatchedBoundaryIndexes` is empty, **and** `discardedPageCount === 0`.
+A single-page merge has no boundary to prove, so it is complete when that page has non-empty text, is absent from `rejectedPageIndexes`, and no sibling page was dropped natively (`discardedPageCount === 0`) — a lone page the OCR floor rejected or a batch that lost another page natively still makes the merge incomplete.
 Although `maxPages >= 2` is required to enable the flag, a user may still finish the capture after one page.
 
-### Known limitation: natively dropped pages
+### Natively dropped pages (`discardedPageCount`)
 
-**Both iOS paths** can return fewer pages than the user captured or picked, without reporting it:
+**Both iOS paths** can return fewer pages than the user captured or picked and now report the count in `discardedPageCount`:
 
-- iOS camera: `RNDocumentCameraDelegate` skips a page with `continue` when processing fails, and rejects only when _every_ page failed. One failed page in the middle of a batch resolves as a success with that page missing.
-- iOS gallery: `RNGalleryPickerDelegate.didFinishOneItem:` appends only non-nil results, so an item that fails to decode disappears.
-  Android does **not** share this limitation, verified against the current code: `CropEditorActivity.failAndFinish` calls `deleteProcessedOriginals()` and returns `EXTRA_ERROR`, which `handleGalleryResult` turns into a `PROCESSING_FAILED` rejection; cancellation deletes the processed copies and returns a cancelled result; `returnAllResults` runs only once the queue is drained; and a per-image failure inside the module's processing loop propagates to the outer catch, rejecting the whole scan. Android either returns every page or fails the scan — it never returns a partial batch.
+- iOS camera: `RNDocumentCameraDelegate` starts `discardedPageCount` at the number of pages captured beyond `maxPages` (VisionKit offers no capture limit, so the delegate processes only the first `maxPages`) and increments it when `continue` skips a page that failed processing (and still rejects with `PROCESSING_FAILED` if _every_ page failed).
+- iOS gallery: `RNGalleryPickerDelegate.didFinishOneItem:` increments `discardedPageCount` whenever a selected item produces `nil` (failed load/decode/crop/encode or dismissed crop editor) while remaining items succeed.
+- Android: `ResultBuilder` always reports `discardedPageCount: 0`. Android never returns a partial batch (`CropEditorActivity.failAndFinish` returns `EXTRA_ERROR` -> `PROCESSING_FAILED`, cancellation returns cancelled, and a per-image error in `ReceiptScannerModule` rejects the whole scan).
 
-The JS layer cannot distinguish "the user captured three pages" from "the user captured five and two were dropped", so `isComplete` can be `true` while a page is missing from the middle of a receipt.
-The field's doc comment states this in its first sentence.
-The sibling Flutter package solved this with a native `discardedPageCount`; adding the equivalent here is a native change and is deferred (see Follow-Ups).
+`scan()` propagates `discardedPageCount` onto `ScanReceiptResult` (defaulting to `0` for older native runtimes/mocks and cancellation/web) and into `mergeOcrPages` / `mergeScanResultInApp`, where any `discardedPageCount > 0` forces `isComplete: false`.
 
 ## Errors and Diagnostics
 
@@ -358,7 +355,7 @@ The example app should still exercise the flag once manually before release.
 
 ## Follow-Ups
 
-1. Report natively dropped pages (the Flutter package's `discardedPageCount`) so `isComplete` can account for them. Requires a native change in both iOS delegates; Android already rejects the whole scan instead of returning a partial batch.
+1. _(Implemented)_ Both iOS delegates and Android `ResultBuilder` now report `discardedPageCount`, which `scan()`, `mergeOcrPages`, and `mergeScanResultInApp` propagate into `isComplete`.
 2. Set `PHPickerConfiguration.selection = PHPickerConfigurationSelectionOrdered` (iOS 15+, and this package targets iOS 16) so the gallery path returns user selection order instead of library order. One native line; deferred to keep this change JS-only.
 3. Keep the Flutter snapshot and matching specification aligned through the [shared contract backlog](https://github.com/AndrewDongminYoo/react-native-receipt-scanner/issues/60).
    The former approximate-match and dropped-page work is tracked by the closed Flutter issues [#3](https://github.com/AndrewDongminYoo/flutter_receipt_scanner/issues/3) and [#4](https://github.com/AndrewDongminYoo/flutter_receipt_scanner/issues/4); those historical findings are not new work here.

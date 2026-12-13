@@ -183,7 +183,7 @@ Two behaviours worth knowing:
 
 - An unproven seam emits both pages' lines in full and reports its boundary index — the merge does not drop text to make a result look clean.
 - **Text-only overlap inference is explicitly flagged, and conservative preservation is opt-in.** If a receipt prints the same block of lines twice and the page split falls between the two copies, the text is identical to what a real overlap produces. Because the JS merger inspects only OCR text, every matched seam is reported with `evidence: "text-only"` (never `"verified"`) in `boundaryDiagnostics` and listed in `textOnlyMatchedBoundaryIndexes`. The default `"dedupe-text-only"` policy removes matched lines for backward compatibility; pass `{ overlapPolicy: "preserve-unverified" }` (or pass it to `mergeScanResultInApp`) to preserve all lines whenever no independent non-text verification exists (`removedLineCount: 0`, seam added to `unmatchedBoundaryIndexes`, `isComplete: false`). Overlapping your captures generously remains the practical capture defence.
-- `isComplete` only covers the pages that came back. Both iOS paths can silently drop a page that fails to process, and the JS layer cannot see that — so it means "everything returned joined up", not "the whole receipt is here". Android fails the whole scan instead, so it does not have this gap.
+- `isComplete` accounts for native-dropped pages via `discardedPageCount`. On iOS, if a camera page fails processing or is captured beyond `maxPages` (VisionKit has no capture limit), or a gallery item fails to decode/encode or is dismissed in a multi-page batch, the native delegate increments `discardedPageCount` so `isComplete` reports `false` instead of hiding the missing page. Android fails the whole scan on per-page error and always reports `discardedPageCount: 0`.
 
 ### OCR — extract text from the document
 
@@ -328,6 +328,7 @@ type ScanReceiptResult = {
   images: ReceiptImage[]; // always an array — empty when none
   rejectedImages: ReceiptImage[]; // always an array — empty when none
   pageUris?: string[]; // updated runtimes: all returned pages before floor partitioning
+  discardedPageCount?: number; // pages dropped natively before reaching JS (0 on Android/cancelled/web)
   mergedOcr?: MergedOcrResult; // legacy mergeOcrPages enabled, unless cancelled
 };
 
@@ -342,10 +343,11 @@ type MergeBoundaryDiagnostic = {
 
 type MergedOcrResult = {
   text: string; // pages joined in capture order; deduplicated or preserved per overlapPolicy
-  isComplete: boolean; // covers only the pages that came back — see "Long receipts" above
+  isComplete: boolean; // false when any seam is unmatched, any page rejected, or discardedPageCount > 0
   pageUris: string[]; // native capture order; the index space for the arrays below
   unmatchedBoundaryIndexes: number[]; // i = seam between pageUris[i] and pageUris[i + 1]
   rejectedPageIndexes: number[]; // no usable text, or rejected by the OCR floor
+  discardedPageCount?: number; // native dropped-page count carried from ScanReceiptResult
   textOnlyMatchedBoundaryIndexes?: number[]; // seams matched from OCR text alone (no independent proof)
   boundaryDiagnostics?: MergeBoundaryDiagnostic[]; // per-seam evidence and line-removal counts
 };

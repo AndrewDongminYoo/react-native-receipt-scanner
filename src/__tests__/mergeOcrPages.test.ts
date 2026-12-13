@@ -328,6 +328,30 @@ describe("mergeOcrPages", () => {
     ]);
   });
 
+  it("marks merge incomplete when native discardedPageCount is positive even if returned seams match", () => {
+    const pages = [
+      page(0, "GS25 강남점\n삼각김밥 1,500원\n바나나우유 1,800원"),
+      page(1, "삼각김밥 1,500원\n바나나우유 1,800원\n합계 3,300원"),
+    ];
+
+    const merged = mergeOcrPages(pages, [], { discardedPageCount: 1 });
+
+    expect(merged.text).toBe("GS25 강남점\n삼각김밥 1,500원\n바나나우유 1,800원\n합계 3,300원");
+    expect(merged.unmatchedBoundaryIndexes).toEqual([]);
+    expect(merged.rejectedPageIndexes).toEqual([]);
+    expect(merged.discardedPageCount).toBe(1);
+    expect(merged.isComplete).toBe(false);
+  });
+
+  it("rejects an invalid discardedPageCount passed to mergeOcrPages", () => {
+    const pages = [page(0, "한 페이지 본문입니다\n두 번째 줄")];
+    for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, "1", null]) {
+      expect(() => mergeOcrPages(pages, [], { discardedPageCount: bad as never })).toThrow(
+        RangeError
+      );
+    }
+  });
+
   it("rejects an unsupported overlapPolicy or non-object options passed to mergeOcrPages", () => {
     const pages = [page(0, "한 페이지 본문입니다\n두 번째 줄")];
     for (const bad of [
@@ -592,11 +616,49 @@ describe("scan (mergeOcrPages orchestration)", () => {
       pageUris: ["file:///tmp/page-0.jpg", "file:///tmp/page-1.jpg"],
       unmatchedBoundaryIndexes: [0],
       rejectedPageIndexes: [],
+      discardedPageCount: 0,
       textOnlyMatchedBoundaryIndexes: [0],
       boundaryDiagnostics: [
         { boundaryIndex: 0, evidence: "text-only", matchedLineCount: 2, removedLineCount: 0 },
       ],
     });
+  });
+
+  it("propagates native discardedPageCount to ScanReceiptResult and marks mergedOcr incomplete", async () => {
+    mockNative.scan.mockResolvedValueOnce({
+      status: "success",
+      images: [
+        page(0, "GS25 강남점\n삼각김밥 1,500원\n바나나우유 1,800원"),
+        page(1, "삼각김밥 1,500원\n바나나우유 1,800원\n합계 3,300원"),
+      ],
+      rejectedImages: [],
+      discardedPageCount: 1,
+    });
+
+    const result = await scan({ mergeOcrPages: true, maxPages: 3 });
+
+    expect(result.discardedPageCount).toBe(1);
+    expect(result.mergedOcr?.discardedPageCount).toBe(1);
+    expect(result.mergedOcr?.unmatchedBoundaryIndexes).toEqual([]);
+    expect(result.mergedOcr?.isComplete).toBe(false);
+  });
+
+  it("defaults omitted native discardedPageCount to 0 and rejects invalid values", async () => {
+    mockNative.scan.mockResolvedValueOnce({
+      status: "cancelled",
+      images: [],
+      rejectedImages: [],
+    });
+    const cancelled = await scan();
+    expect(cancelled.discardedPageCount).toBe(0);
+
+    mockNative.scan.mockResolvedValueOnce({
+      status: "success",
+      images: [page(0, "GS25 강남점\n합계 3,300원")],
+      rejectedImages: [],
+      discardedPageCount: -1,
+    });
+    await expect(scan()).rejects.toThrow(RangeError);
   });
 
   it("rejects an invalid mergeOcrPages overlapPolicy (including null) before calling native", async () => {

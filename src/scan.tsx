@@ -11,7 +11,13 @@ import type { OcrCapabilities, ScanReceiptOptions, ScanReceiptResult } from "./t
  * pure-JS scan path is ever added.
  */
 export async function scan(_options?: ScanReceiptOptions): Promise<ScanReceiptResult> {
-  return { status: "cancelled", images: [], rejectedImages: [], pageUris: [] };
+  return {
+    status: "cancelled",
+    images: [],
+    rejectedImages: [],
+    pageUris: [],
+    discardedPageCount: 0,
+  };
 }
 
 /** Returns the web fallback's lack of native OCR support. */

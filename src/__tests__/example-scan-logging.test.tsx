@@ -138,6 +138,7 @@ describe("example scan logging", () => {
           isComplete: false,
           rejectedPageIndexes: [1],
           unmatchedBoundaryIndexes: [0, 1],
+          discardedPageCount: 0,
           textOnlyMatchedBoundaryIndexes: [],
           boundaryDiagnostics: [
             { boundaryIndex: 0, evidence: "none", matchedLineCount: 0, removedLineCount: 0 },
